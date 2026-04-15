@@ -1,8 +1,9 @@
 # Ask SERC
 
-A RAG chatbot for [Southeastern Reptile Conservation](https://southeastreptile.org) (SERC), a 501(c)(3) wildlife conservation nonprofit in Norfolk, Virginia. The chatbot is voiced as **Susie**, one of SERC's ambassador Eastern Box Turtles, and helps volunteers and wildlife rehabilitators find information about husbandry, wound care, enclosure setup, and rehabilitation protocols.
+A RAG chatbot for [Southeastern Reptile Conservation](https://southeastreptile.org) (SERC). The chatbot is voiced as **Susie**, one of SERC's ambassador Eastern Box Turtles, and helps volunteers and wildlife rehabilitators find information about husbandry, wound care, enclosure setup, and rehabilitation protocols.
 
-**Live at [ask-serc.example.org](https://ask-serc.example.org)**
+<img width="400" height="400" alt="susie box turtle" src="https://github.com/user-attachments/assets/a45ceaaa-012c-4b31-8375-422bf974eca6" />
+
 
 ## Architecture
 
