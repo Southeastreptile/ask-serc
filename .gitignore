@@ -1,6 +1,5 @@
 # ── Credentials & secrets ─────────────────────────────────────────────────────
 .env
-*.env
 backend/.env
 frontend/.env
 *.json.key
