@@ -1,18 +1,71 @@
+"""Sync Google Drive files to GCS and index into Discovery Engine.
+
+Flow:
+1. List files in Google Drive folder
+2. Download new/updated files to GCS
+3. Register each file in Discovery Engine via GCS URI
+   (Discovery Engine parses PDFs, DOCX, etc. natively)
+4. Clean up deleted files
+"""
+
 import io
+import json
 import os
+import re
+import logging
+import urllib.request
 
 import functions_framework
 from google.cloud import storage
-from google.cloud import discoveryengine_v1 as discoveryengine
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from google.auth import default
+import google.auth.transport.requests
 
-# Google Drive folder ID (SERC knowledge base)
+logger = logging.getLogger(__name__)
+
 DRIVE_FOLDER_ID = os.environ.get(
     "DRIVE_FOLDER_ID", "1H58LixED_CSa8EhvGuQjZIl3q7E5sMEW"
 )
 GCS_BUCKET = os.environ.get("GCS_BUCKET", "ask-serc-knowledge-base")
+GCP_PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "ask-serc")
+DATA_STORE_ID = os.environ.get("VERTEX_SEARCH_DATA_STORE_ID", "serc-kb")
+DATA_STORE_LOCATION = os.environ.get("VERTEX_SEARCH_LOCATION", "global")
+
+GOOGLE_DOC_TYPES = {
+    "application/vnd.google-apps.document": "text/plain",
+    "application/vnd.google-apps.spreadsheet": "text/csv",
+    "application/vnd.google-apps.presentation": "text/plain",
+}
+
+# File types Discovery Engine can parse natively
+INDEXABLE_TYPES = {
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "text/plain",
+    "text/markdown",
+    "text/csv",
+    "text/html",
+}
+
+SKIP_TYPES = {
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "video/mp4",
+    "application/vnd.google-apps.folder",
+}
+
+# Map file extensions to MIME types for Discovery Engine
+MIME_MAP = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain",
+    ".md": "text/plain",
+    ".csv": "text/csv",
+    ".html": "text/html",
+}
 
 
 def _list_drive_files(service, folder_id):
@@ -20,7 +73,6 @@ def _list_drive_files(service, folder_id):
     files = []
     query = f"'{folder_id}' in parents and trashed = false"
     page_token = None
-
     while True:
         resp = (
             service.files()
@@ -34,7 +86,6 @@ def _list_drive_files(service, folder_id):
         )
         for f in resp.get("files", []):
             if f["mimeType"] == "application/vnd.google-apps.folder":
-                # Recurse into subfolders
                 files.extend(_list_drive_files(service, f["id"]))
             else:
                 files.append(f)
@@ -46,125 +97,201 @@ def _list_drive_files(service, folder_id):
 
 def _download_file(service, file_id, mime_type):
     """Download a file from Google Drive. Exports Google Docs as plain text."""
-    google_doc_types = {
-        "application/vnd.google-apps.document": "text/plain",
-        "application/vnd.google-apps.spreadsheet": "text/csv",
-        "application/vnd.google-apps.presentation": "text/plain",
-    }
-
     buf = io.BytesIO()
-    if mime_type in google_doc_types:
+    if mime_type in GOOGLE_DOC_TYPES:
         request = service.files().export_media(
-            fileId=file_id, mimeType=google_doc_types[mime_type]
+            fileId=file_id, mimeType=GOOGLE_DOC_TYPES[mime_type]
         )
     else:
         request = service.files().get_media(fileId=file_id)
-
     downloader = MediaIoBaseDownload(buf, request)
     done = False
     while not done:
         _, done = downloader.next_chunk()
-
     buf.seek(0)
     return buf
 
 
-def _get_gcs_modified_times(bucket):
-    """Get a dict of blob name -> last modified time for all objects in the bucket."""
-    return {blob.name: blob.updated for blob in bucket.list_blobs()}
+def _make_doc_id(filename):
+    """Create a valid Discovery Engine document ID from a filename."""
+    doc_id = re.sub(r"[^a-zA-Z0-9-]", "-", filename.rsplit(".", 1)[0])
+    doc_id = re.sub(r"-+", "-", doc_id).strip("-").lower()
+    return doc_id[:63]
+
+
+def _get_mime_type(filename, original_mime):
+    """Determine the MIME type for Discovery Engine indexing."""
+    ext = os.path.splitext(filename)[1].lower()
+    return MIME_MAP.get(ext, original_mime)
+
+
+def _index_document(doc_id, title, gcs_uri, mime_type, credentials):
+    """Register a document in Discovery Engine, pointing to its GCS URI.
+
+    Discovery Engine parses the raw file (PDF, DOCX, etc.) natively.
+    """
+    auth_req = google.auth.transport.requests.Request()
+    credentials.refresh(auth_req)
+    token = credentials.token
+
+    payload = json.dumps({
+        "id": doc_id,
+        "jsonData": json.dumps({"title": title}),
+        "content": {
+            "uri": gcs_uri,
+            "mimeType": mime_type,
+        },
+    })
+
+    base_url = (
+        f"https://discoveryengine.googleapis.com/v1/projects/{GCP_PROJECT_ID}"
+        f"/locations/{DATA_STORE_LOCATION}/collections/default_collection"
+        f"/dataStores/{DATA_STORE_ID}/branches/default_branch"
+        f"/documents"
+    )
+
+    # Try PATCH first (update existing doc)
+    patch_url = f"{base_url}/{doc_id}"
+    req = urllib.request.Request(patch_url, data=payload.encode(), method="PATCH")
+    req.add_header("Authorization", f"Bearer {token}")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("x-goog-user-project", GCP_PROJECT_ID)
+
+    try:
+        urllib.request.urlopen(req)
+        return True
+    except urllib.error.HTTPError as e:
+        error_body = e.read().decode()
+        if e.code == 404:
+            # Doc doesn't exist — create it
+            create_url = f"{base_url}?documentId={doc_id}"
+            req2 = urllib.request.Request(
+                create_url, data=payload.encode(), method="POST"
+            )
+            req2.add_header("Authorization", f"Bearer {token}")
+            req2.add_header("Content-Type", "application/json")
+            req2.add_header("x-goog-user-project", GCP_PROJECT_ID)
+            try:
+                urllib.request.urlopen(req2)
+                return True
+            except urllib.error.HTTPError as e2:
+                logger.warning(
+                    f"Index create failed for {doc_id}: {e2.read().decode()[:200]}"
+                )
+                return False
+        logger.warning(f"Index update failed for {doc_id}: {error_body[:200]}")
+        return False
+
+
+def _delete_document(doc_id, credentials):
+    """Delete a document from Discovery Engine."""
+    auth_req = google.auth.transport.requests.Request()
+    credentials.refresh(auth_req)
+    token = credentials.token
+
+    url = (
+        f"https://discoveryengine.googleapis.com/v1/projects/{GCP_PROJECT_ID}"
+        f"/locations/{DATA_STORE_LOCATION}/collections/default_collection"
+        f"/dataStores/{DATA_STORE_ID}/branches/default_branch"
+        f"/documents/{doc_id}"
+    )
+    req = urllib.request.Request(url, method="DELETE")
+    req.add_header("Authorization", f"Bearer {token}")
+    req.add_header("x-goog-user-project", GCP_PROJECT_ID)
+    try:
+        urllib.request.urlopen(req)
+        return True
+    except urllib.error.HTTPError:
+        return False
 
 
 @functions_framework.http
 def sync_drive_to_gcs(request):
-    """Sync files from Google Drive folder to Cloud Storage bucket.
+    """Sync Google Drive files to GCS and register in Discovery Engine."""
+    force = request.args.get("force", "").lower() == "true"
 
-    - Downloads new or updated files from Drive
-    - Removes files from GCS that no longer exist in Drive
-    - Triggers a Discovery Engine re-import after sync
-    """
-    credentials, _ = default()
+    credentials, _ = default(
+        scopes=[
+            "https://www.googleapis.com/auth/cloud-platform",
+            "https://www.googleapis.com/auth/drive.readonly",
+        ]
+    )
     drive_service = build("drive", "v3", credentials=credentials)
     storage_client = storage.Client()
     bucket = storage_client.bucket(GCS_BUCKET)
 
-    # List all files in Drive folder
     drive_files = _list_drive_files(drive_service, DRIVE_FOLDER_ID)
-    gcs_modified = _get_gcs_modified_times(bucket)
+    gcs_modified = {blob.name: blob.updated for blob in bucket.list_blobs()}
 
     synced = 0
     skipped = 0
+    indexed = 0
+    failed = 0
     deleted = 0
-    drive_blob_names = set()
+    drive_doc_ids = set()
 
     for f in drive_files:
-        # Sanitize filename for GCS
+        mime_type = f["mimeType"]
         name = f["name"]
-        if not name.lower().endswith((".md", ".txt", ".pdf", ".csv", ".docx")):
-            # Add .txt extension for Google Docs exported as plain text
-            if f["mimeType"].startswith("application/vnd.google-apps."):
-                name = f"{name}.txt"
 
+        if mime_type in SKIP_TYPES:
+            continue
+
+        # Export Google Docs as plain text
+        if mime_type in GOOGLE_DOC_TYPES and not name.lower().endswith(
+            (".txt", ".csv")
+        ):
+            name = f"{name}.txt"
+
+        doc_id = _make_doc_id(name)
+        drive_doc_ids.add(doc_id)
         blob_name = f"docs/{name}"
-        drive_blob_names.add(blob_name)
 
-        # Check if file needs updating (new or modified)
+        # Check if file needs updating
         drive_modified = f["modifiedTime"]
-        if blob_name in gcs_modified:
+        if not force and blob_name in gcs_modified:
             gcs_time = gcs_modified[blob_name].isoformat()
             if drive_modified <= gcs_time:
                 skipped += 1
                 continue
 
-        # Download from Drive and upload to GCS
-        content = _download_file(drive_service, f["id"], f["mimeType"])
+        # Download and upload to GCS
+        try:
+            file_bytes = _download_file(drive_service, f["id"], mime_type)
+        except Exception as e:
+            logger.warning(f"Download failed for {name}: {e}")
+            failed += 1
+            continue
+
         blob = bucket.blob(blob_name)
-        blob.upload_from_file(content, content_type="text/plain")
+        blob.upload_from_file(file_bytes)
         synced += 1
 
-    # Remove GCS files that no longer exist in Drive
-    for blob_name in gcs_modified:
-        if blob_name.startswith("docs/") and blob_name not in drive_blob_names:
-            bucket.blob(blob_name).delete()
-            deleted += 1
+        # Register in Discovery Engine (pointing to GCS URI — no text extraction)
+        gcs_uri = f"gs://{GCS_BUCKET}/{blob_name}"
+        index_mime = _get_mime_type(name, mime_type)
+        title = name.rsplit(".", 1)[0]
 
-    # Trigger Discovery Engine re-import
-    import_status = _trigger_reimport()
+        if _index_document(doc_id, title, gcs_uri, index_mime, credentials):
+            indexed += 1
+        else:
+            failed += 1
+
+    # Clean up files removed from Drive
+    for blob_name in gcs_modified:
+        if blob_name.startswith("docs/"):
+            doc_id = _make_doc_id(blob_name.replace("docs/", ""))
+            if doc_id not in drive_doc_ids:
+                bucket.blob(blob_name).delete()
+                _delete_document(doc_id, credentials)
+                deleted += 1
 
     return {
         "status": "sync_complete",
+        "total_drive_files": len(drive_files),
         "files_synced": synced,
         "files_skipped": skipped,
-        "files_deleted": deleted,
-        "total_drive_files": len(drive_files),
-        "reimport": import_status,
+        "documents_indexed": indexed,
+        "failed": failed,
+        "deleted": deleted,
     }, 200
-
-
-def _trigger_reimport():
-    """Trigger a re-import of documents in Vertex AI Search."""
-    project_id = os.environ.get("GCP_PROJECT_ID", "ask-serc")
-    data_store_id = os.environ.get("VERTEX_SEARCH_DATA_STORE_ID", "")
-    location = os.environ.get("VERTEX_SEARCH_LOCATION", "global")
-
-    if not data_store_id:
-        return "skipped — no data store ID configured"
-
-    parent = (
-        f"projects/{project_id}"
-        f"/locations/{location}"
-        f"/dataStores/{data_store_id}"
-        f"/branches/default_branch"
-    )
-
-    client = discoveryengine.DocumentServiceClient()
-    operation = client.import_documents(
-        request=discoveryengine.ImportDocumentsRequest(
-            parent=parent,
-            gcs_source=discoveryengine.GcsSource(
-                input_uris=[f"gs://{GCS_BUCKET}/docs/*"],
-            ),
-            reconciliation_mode=discoveryengine.ImportDocumentsRequest.ReconciliationMode.FULL,
-        )
-    )
-
-    return f"import_started: {operation.operation.name}"

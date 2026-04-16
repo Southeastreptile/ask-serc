@@ -8,19 +8,46 @@ A RAG chatbot for [Southeastern Reptile Conservation](https://southeastreptile.o
 ## Architecture
 
 - **Frontend** — React 19 + MUI v7 on Firebase Hosting
-- **Backend** — FastAPI (Python 3.12) on Cloud Run (us-east4)
-- **RAG** — Vertex AI Search (Discovery Engine) with Cloud Storage data store
-- **Generation** — Gemini 1.5 Flash via Vertex AI
-- **Database** — Firestore (conversations, knowledge gaps)
-- **Sync** — Cloud Function syncs Google Drive folder to Cloud Storage daily
+- **Backend** — [Google Agent Development Kit](https://google.github.io/adk-docs/) (ADK) on Cloud Run (us-east4)
+- **RAG** — Vertex AI Search (`VertexAiSearchTool`) grounded in SERC's knowledge base
+- **Web search** — Google Search tool for general species info and natural history
+- **Generation** — Gemini 3 Flash Preview via Vertex AI
+- **Database** — Firestore (knowledge gaps, feedback)
+- **Sync** — Cloud Function syncs Google Drive files to GCS; Discovery Engine parses PDFs/DOCX natively
 
 ## How It Works
 
-1. Volunteers add educational documents to a shared Google Drive folder
-2. A Cloud Function syncs Drive files to Cloud Storage on a schedule
-3. Discovery Engine indexes the documents for retrieval
-4. When a user asks a question, the backend retrieves relevant context and generates an answer using Gemini with the Susie persona
-5. Unanswered questions are logged as knowledge gaps for review at `/admin`
+1. Volunteers add educational documents (PDFs, DOCX, Google Docs) to a shared Google Drive folder
+2. A Cloud Function syncs Drive files daily to GCS and registers them in Discovery Engine (which parses PDFs, DOCX, etc. natively)
+3. When a user asks a question, the ADK agent decides which tool to use:
+   - **SERC Knowledge Base** for medical, rehab, husbandry, diet, Virginia wildlife rehab standards
+   - **Google Search** for general species info, natural history, range maps, identification
+4. Gemini generates an answer using the Susie persona
+5. Every exchange is logged as a knowledge gap for volunteer review at `/admin`
+6. Users can give thumbs up/down feedback on responses
+
+## Project Structure
+
+```
+ask-serc/
+├── backend/
+│   ├── main.py                    # ADK api_server + custom gap/feedback endpoints
+│   ├── agents/
+│   │   └── susie_agent/
+│   │       ├── agent.py           # Agent definition (VertexAiSearchTool + google_search)
+│   │       └── prompt.py          # Susie persona + tool routing instructions
+│   ├── requirements.txt
+│   └── Dockerfile
+├── frontend/
+│   └── src/
+│       ├── App.jsx                # Layout, ADK session creation
+│       ├── components/            # ChatWindow, MessageBubble, FeedbackButtons, etc.
+│       └── services/api.js        # ADK /run + custom gap tracking endpoints
+├── functions/
+│   └── main.py                    # Cloud Function: Drive → GCS → Discovery Engine (native parsing)
+├── cloudbuild.yaml                # CI/CD: Cloud Build → Cloud Run + Firebase Hosting
+└── firebase.json
+```
 
 ## Development
 
@@ -30,7 +57,7 @@ cd backend
 python -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env  # fill in real values
-uvicorn main:app --reload
+python main.py
 ```
 
 ### Frontend
@@ -47,9 +74,11 @@ Backend (`.env` or Secret Manager):
 | Variable | Description |
 |----------|-------------|
 | `GCP_PROJECT_ID` | GCP project ID |
-| `VERTEX_SEARCH_DATA_STORE_ID` | Discovery Engine data store ID |
+| `DATASTORE_ID` | Full Discovery Engine data store resource path |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Service account key JSON |
-| `FRONTEND_ORIGIN` | Allowed CORS origins |
+| `GOOGLE_CLOUD_LOCATION` | Vertex AI location (default: `global`) |
+| `GEMINI_MODEL` | Gemini model name (default: `gemini-3-flash-preview`) |
+| `FRONTEND_ORIGIN` | Allowed CORS origins (comma-separated) |
 
 ## Deployment
 

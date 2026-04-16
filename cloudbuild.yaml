@@ -14,7 +14,7 @@
 #   FRONTEND_ORIGIN             — comma-separated allowed CORS origins
 #   FIREBASE_TOKEN              — CI token from `firebase login:ci`
 #   GCP_PROJECT_ID              — GCP project ID
-#   VERTEX_SEARCH_DATA_STORE_ID — Discovery Engine data store ID
+#   DATASTORE_ID                — Full Discovery Engine data store resource path
 
 substitutions:
   _REGION: us-east4
@@ -56,7 +56,8 @@ steps:
       - --region=$_REGION
       - --platform=managed
       - --allow-unauthenticated
-      - --set-secrets=GOOGLE_SERVICE_ACCOUNT_JSON=GOOGLE_SERVICE_ACCOUNT_JSON:latest,FRONTEND_ORIGIN=FRONTEND_ORIGIN:latest,GCP_PROJECT_ID=GCP_PROJECT_ID:latest,VERTEX_SEARCH_DATA_STORE_ID=VERTEX_SEARCH_DATA_STORE_ID:latest
+      - --set-secrets=GOOGLE_SERVICE_ACCOUNT_JSON=GOOGLE_SERVICE_ACCOUNT_JSON:latest,FRONTEND_ORIGIN=FRONTEND_ORIGIN:latest,GCP_PROJECT_ID=GCP_PROJECT_ID:latest,DATASTORE_ID=DATASTORE_ID:latest
+      - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_LOCATION=global,GEMINI_MODEL=gemini-3-flash-preview
 
   # ── Frontend ─────────────────────────────────────────────────────────────
 
