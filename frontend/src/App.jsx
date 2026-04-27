@@ -47,7 +47,7 @@ function Header() {
               color: "text.primary",
             }}
           >
-            Ask SERC
+            Ask Susie
           </Typography>
         </Link>
       </Box>
@@ -69,7 +69,7 @@ function Footer() {
       }}
     >
       <Typography variant="body2" color="text.disabled" sx={{ fontSize: 14 }}>
-        Southeastern Reptile Conservation &middot; Norfolk, Virginia &middot;{" "}
+        Southeastern Reptile Conservation &middot;{" "}
         <Box
           component="a"
           href="https://www.southeastreptile.org"
@@ -78,6 +78,16 @@ function Footer() {
           sx={{ color: "text.secondary", textDecoration: "underline" }}
         >
           southeastreptile.org
+        </Box>
+        {" "}&middot;{" "}
+        <Box
+          component="a"
+          href="https://www.stickermule.com/purringturtle/item/20216371?origin=PUBLIC_PROFILE"
+          target="_blank"
+          rel="noopener noreferrer"
+          sx={{ color: "text.secondary", textDecoration: "underline" }}
+        >
+          Get a Susie sticker
         </Box>
       </Typography>
     </Box>

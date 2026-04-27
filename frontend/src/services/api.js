@@ -36,8 +36,55 @@ export async function createSession(userId) {
 }
 
 /**
+ * Extract source documents from ADK response events.
+ * Handles both Vertex AI Search (GCS URIs → title only) and
+ * Google Search (HTTP URIs → clickable links).
+ */
+function extractSources(events) {
+  const seen = new Set();
+  const sources = [];
+
+  for (const event of events) {
+    // Grounding metadata (populated by both VertexAiSearchTool and google_search)
+    const chunks = event?.grounding_metadata?.grounding_chunks || [];
+    for (const chunk of chunks) {
+      const ctx = chunk?.retrieved_context;
+      const web = chunk?.web;
+      const title = ctx?.title || web?.title;
+      const uri = ctx?.uri || web?.uri;
+      if (title && !seen.has(title)) {
+        seen.add(title);
+        // Only expose URI if it's a public HTTP link (not a gs:// GCS URI)
+        const publicUri = uri?.startsWith("http") ? uri : null;
+        sources.push({ title, uri: publicUri });
+      }
+    }
+
+    // ADK tool response parts (fallback if grounding_metadata isn't populated)
+    const parts = event?.content?.parts || [];
+    for (const part of parts) {
+      const results =
+        part?.functionResponse?.response?.results ||
+        part?.functionResponse?.response?.search_results ||
+        [];
+      for (const result of results) {
+        const title =
+          result?.document?.derived_struct_data?.title ||
+          result?.title;
+        if (title && !seen.has(title)) {
+          seen.add(title);
+          sources.push({ title, uri: null });
+        }
+      }
+    }
+  }
+
+  return sources.slice(0, 3);
+}
+
+/**
  * Send a message to Susie via ADK /run endpoint.
- * Returns { response, gapId, wasAnswered }.
+ * Returns { response, gapId, wasAnswered, sources }.
  */
 export async function sendMessage(userId, sessionId, message) {
   const { data: events } = await api.post("/run", {
@@ -68,6 +115,7 @@ export async function sendMessage(userId, sessionId, message) {
   }
 
   const answered = wasAnswered(responseText);
+  const sources = extractSources(events);
 
   // Log the knowledge gap in the background
   let gapId = null;
@@ -83,7 +131,7 @@ export async function sendMessage(userId, sessionId, message) {
     console.warn("Gap tracking failed:", err);
   }
 
-  return { response: responseText, gapId, wasAnswered: answered };
+  return { response: responseText, gapId, wasAnswered: answered, sources };
 }
 
 export async function submitFeedback(messageId, feedback, notes = null) {

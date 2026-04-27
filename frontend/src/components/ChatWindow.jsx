@@ -34,7 +34,7 @@ export default function ChatWindow({ userId, sessionId }) {
         const botMsg = {
           role: "assistant",
           content: data.response,
-          sources: [],
+          sources: data.sources || [],
           messageId: data.gapId,
           wasAnswered: data.wasAnswered,
         };

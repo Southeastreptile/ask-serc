@@ -46,10 +46,33 @@ export default function MessageBubble({ message }) {
           )}
         </Box>
         {!isUser && message.sources?.length > 0 && (
-          <Box sx={{ mt: 0.5, px: 1 }}>
-            <Typography variant="caption" color="text.disabled" sx={{ fontSize: 11 }}>
-              Sources: {message.sources.map((s) => s.title).join(", ")}
+          <Box sx={{ mt: 0.75, px: 1, display: "flex", flexWrap: "wrap", gap: 0.5, alignItems: "center" }}>
+            <Typography variant="caption" color="text.disabled" sx={{ fontSize: 11, mr: 0.25 }}>
+              Source:
             </Typography>
+            {message.sources.map((s, i) => (
+              s.uri ? (
+                <Box
+                  key={i}
+                  component="a"
+                  href={s.uri}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  sx={{
+                    fontSize: 11,
+                    color: "text.secondary",
+                    textDecoration: "underline",
+                    fontFamily: "'PT Serif', Georgia, serif",
+                  }}
+                >
+                  {s.title}
+                </Box>
+              ) : (
+                <Typography key={i} variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>
+                  {s.title}
+                </Typography>
+              )
+            ))}
           </Box>
         )}
         {!isUser && message.messageId && (
