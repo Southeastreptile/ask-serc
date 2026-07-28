@@ -20,6 +20,7 @@ from google.cloud import storage
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from google.auth import default
+from google.oauth2 import service_account
 import google.auth.transport.requests
 
 logger = logging.getLogger(__name__)
@@ -210,14 +211,24 @@ def sync_drive_to_gcs(request):
     """Sync Google Drive files to GCS and register in Discovery Engine."""
     force = request.args.get("force", "").lower() == "true"
 
-    credentials, _ = default(
-        scopes=[
-            "https://www.googleapis.com/auth/cloud-platform",
-            "https://www.googleapis.com/auth/drive.readonly",
-        ]
-    )
-    drive_service = build("drive", "v3", credentials=credentials)
-    storage_client = storage.Client()
+    # GCP credentials for Cloud Storage and Discovery Engine
+    gcp_credentials, _ = default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+
+    # Drive credentials — use Domain-Wide Delegation if service account key is available,
+    # allowing the function to access Drive as the workspace user without folder sharing.
+    sa_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
+    drive_user = os.environ.get("DRIVE_IMPERSONATE_USER", "info@southeastreptile.org")
+    if sa_json:
+        drive_credentials = service_account.Credentials.from_service_account_info(
+            json.loads(sa_json),
+            scopes=["https://www.googleapis.com/auth/drive.readonly"],
+            subject=drive_user,
+        )
+    else:
+        drive_credentials, _ = default(scopes=["https://www.googleapis.com/auth/drive.readonly"])
+
+    drive_service = build("drive", "v3", credentials=drive_credentials)
+    storage_client = storage.Client(credentials=gcp_credentials)
     bucket = storage_client.bucket(GCS_BUCKET)
 
     drive_files = _list_drive_files(drive_service, DRIVE_FOLDER_ID)
@@ -272,7 +283,7 @@ def sync_drive_to_gcs(request):
         index_mime = _get_mime_type(name, mime_type)
         title = name.rsplit(".", 1)[0]
 
-        if _index_document(doc_id, title, gcs_uri, index_mime, credentials):
+        if _index_document(doc_id, title, gcs_uri, index_mime, gcp_credentials):
             indexed += 1
         else:
             failed += 1
@@ -283,7 +294,7 @@ def sync_drive_to_gcs(request):
             doc_id = _make_doc_id(blob_name.replace("docs/", ""))
             if doc_id not in drive_doc_ids:
                 bucket.blob(blob_name).delete()
-                _delete_document(doc_id, credentials)
+                _delete_document(doc_id, gcp_credentials)
                 deleted += 1
 
     return {
