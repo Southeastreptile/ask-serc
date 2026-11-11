@@ -20,7 +20,7 @@ DATASTORE_ID = os.environ.get(
 serc_search = VertexAiSearchTool(data_store_id=DATASTORE_ID)
 
 root_agent = Agent(
-    model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+    model=os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
     name="susie_agent",
     description=(
         "Susie the Eastern Box Turtle — a friendly SERC ambassador who answers "

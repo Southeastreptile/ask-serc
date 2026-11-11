@@ -1,18 +1,35 @@
-"""Ask SERC — ADK api_server with custom gap-tracking endpoints."""
+"""Ask SERC — Custom agentic loop using google-genai directly (no ADK).
 
+Implements the same API shape as the previous ADK-based backend so the
+frontend requires zero changes:
+  POST /apps/susie_agent/users/{user_id}/sessions  → create session
+  POST /run                                         → run agent turn
+  POST /api/track-gap                               → log knowledge gap
+  POST /api/feedback                                → thumbs up/down
+  GET  /api/gaps                                    → admin gap list
+  PATCH /api/gaps/{gap_id}                          → mark gap reviewed
+"""
+
+import asyncio
+import html
 import json
 import logging
 import os
+import re
 import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Literal
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-# --- Bootstrap credentials before any Google SDK imports -----------------
+# --- Bootstrap credentials before any Google SDK imports -------------------
 
 _sa_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
 if _sa_json and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
@@ -21,18 +38,25 @@ if _sa_json and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
     _tmp.close()
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = _tmp.name
 
+GCP_PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "ask-serc")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "global")
+
 os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
-os.environ.setdefault(
-    "GOOGLE_CLOUD_PROJECT", os.environ.get("GCP_PROJECT_ID", "ask-serc")
-)
-os.environ.setdefault("GOOGLE_CLOUD_LOCATION", "us-central1")
+os.environ.setdefault("GOOGLE_CLOUD_PROJECT", GCP_PROJECT_ID)
+os.environ.setdefault("GOOGLE_CLOUD_LOCATION", LOCATION)
 
-# --- Now safe to import Google / ADK / FastAPI ---------------------------
+# --- Now safe to import Google / FastAPI -----------------------------------
 
-from google.adk.cli.fast_api import get_fast_api_app  # noqa: E402
-from google.cloud import firestore  # noqa: E402
-from google.oauth2 import service_account  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from google import genai
+from google.genai import types
+from google.cloud import firestore
+from google.oauth2 import service_account
+from pydantic import BaseModel
+
+from agents.susie_agent.prompt import SYSTEM_PROMPT
 
 logging.basicConfig(
     level=logging.INFO,
@@ -40,7 +64,20 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# --- Build ADK app -------------------------------------------------------
+# --- Vertex AI Search config -----------------------------------------------
+
+_raw_ds = os.environ.get("DATASTORE_ID", "serc-kb")
+# DATASTORE_ID may be a full resource path or just the short ID
+DATA_STORE_SHORT_ID = _raw_ds.split("/")[-1] if "/" in _raw_ds else _raw_ds
+DATA_STORE_LOCATION = "global"
+
+# --- Clients ---------------------------------------------------------------
+
+_genai_client = genai.Client(
+    vertexai=True,
+    project=GCP_PROJECT_ID,
+    location=LOCATION,
+)
 
 _origins = [
     o.strip()
@@ -48,17 +85,14 @@ _origins = [
     if o.strip()
 ]
 
-AGENTS_DIR = os.path.join(os.path.dirname(__file__), "agents")
-
-app = get_fast_api_app(
-    agents_dir=AGENTS_DIR,
-    web=False,
+app = FastAPI(title="Ask SERC API")
+app.add_middleware(
+    CORSMiddleware,
     allow_origins=_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
-
-# --- Firestore client for gap tracking -----------------------------------
-
-GCP_PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "ask-serc")
 
 _db: firestore.Client | None = None
 
@@ -74,7 +108,424 @@ def _get_db() -> firestore.Client:
     return _db
 
 
-# --- Pydantic models for custom endpoints --------------------------------
+# --- Tool: SERC knowledge base search --------------------------------------
+
+def _get_gcp_token() -> str:
+    """Get a short-lived GCP access token using Application Default Credentials."""
+    import google.auth
+    import google.auth.transport.requests
+    creds, _ = google.auth.default(
+        scopes=["https://www.googleapis.com/auth/cloud-platform"]
+    )
+    creds.refresh(google.auth.transport.requests.Request())
+    return creds.token
+
+
+FULL_TEXT_EXTENSIONS = (".txt", ".md")
+MAX_FULL_DOCS = 3
+MAX_DOC_CHARS = 30000
+MAX_PASSAGES = 10
+
+
+def _clean_snippet(snippet: str) -> str:
+    return html.unescape(re.sub(r"</?b>", "", snippet))
+
+
+def _read_gcs_text(gs_uri: str, token: str) -> str | None:
+    """Download a text file from GCS; returns None on failure."""
+    bucket, _, name = gs_uri.removeprefix("gs://").partition("/")
+    url = (
+        f"https://storage.googleapis.com/storage/v1/b/{bucket}/o/"
+        f"{urllib.parse.quote(name, safe='')}?alt=media"
+    )
+    req = urllib.request.Request(url)
+    req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.read().decode("utf-8", errors="replace")[:MAX_DOC_CHARS]
+    except Exception as exc:
+        logger.warning(f"Could not read {gs_uri}: {exc}")
+        return None
+
+
+def _discovery_search(token: str, body: dict) -> dict:
+    url = (
+        f"https://discoveryengine.googleapis.com/v1alpha/projects/{GCP_PROJECT_ID}"
+        f"/locations/{DATA_STORE_LOCATION}/collections/default_collection"
+        f"/dataStores/{DATA_STORE_SHORT_ID}/servingConfigs/default_search:search"
+    )
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST")
+    req.add_header("Authorization", f"Bearer {token}")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("x-goog-user-project", GCP_PROJECT_ID)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as http_err:
+        detail = http_err.read().decode("utf-8", errors="replace")
+        logger.error(f"Discovery Engine HTTP {http_err.code}: {detail}")
+        raise
+
+
+def _document_results(data: dict, token: str) -> list[dict]:
+    """Document-mode hits. Top text files (SOPs) are read in full from GCS,
+    because standard-edition snippets are cut short, often right before the dose."""
+    results = []
+    full_docs_read = 0
+    for item in data.get("results", []):
+        doc = item.get("document", {})
+        derived = doc.get("derivedStructData", {})
+        link = derived.get("link", "")
+        title = (
+            doc.get("structData", {}).get("title")
+            or derived.get("title")
+            or doc.get("id", "")
+        )
+        snippets = [
+            _clean_snippet(s["snippet"])
+            for s in derived.get("snippets", [])
+            if s.get("snippet")
+        ]
+        content = None
+        if full_docs_read < MAX_FULL_DOCS and link.lower().endswith(FULL_TEXT_EXTENSIONS):
+            content = _read_gcs_text(link, token)
+            if content:
+                full_docs_read += 1
+        if content or snippets:
+            results.append({
+                "doc_id": doc.get("id"),
+                "title": title,
+                "content": content or " ... ".join(snippets[:2]),
+                "full_document": bool(content),
+                "uri": link,
+            })
+    return results
+
+
+def _passage_results(data: dict, skip_doc_ids: set) -> list[dict]:
+    """Chunk-mode hits from any file type (PDF, DOCX, PPTX, ...), merged per document."""
+    docs: dict[str, dict] = {}
+    for item in data.get("results", []):
+        chunk = item.get("chunk", {})
+        doc_id = chunk.get("name", "").split("/documents/")[-1].split("/chunks")[0]
+        if not doc_id or doc_id in skip_doc_ids:
+            continue
+        entry = docs.setdefault(doc_id, {
+            "title": chunk.get("documentMetadata", {}).get("structData", {}).get("title") or doc_id,
+            "chunks": {},
+        })
+        meta = chunk.get("chunkMetadata", {})
+        for c in meta.get("previousChunks", []) + [chunk] + meta.get("nextChunks", []):
+            if c.get("content"):
+                entry["chunks"].setdefault(c.get("id") or c["content"][:50], c["content"])
+
+    def _order(key: str):
+        return (0, int(key)) if key.isdigit() else (1, key)
+
+    return [
+        {
+            "doc_id": doc_id,
+            "title": entry["title"],
+            "content": "\n...\n".join(entry["chunks"][k] for k in sorted(entry["chunks"], key=_order)),
+            "full_document": False,
+            "uri": "",
+        }
+        for doc_id, entry in docs.items()
+    ]
+
+
+def search_serc_knowledge_base(query: str) -> dict:
+    """Search SERC's Vertex AI Search data store for relevant documents."""
+    try:
+        token = _get_gcp_token()
+        doc_body = {
+            "query": query,
+            "pageSize": 5,
+            "contentSearchSpec": {"snippetSpec": {"returnSnippet": True, "maxSnippetCount": 3}},
+        }
+        chunk_body = {
+            "query": query,
+            "pageSize": MAX_PASSAGES,
+            "contentSearchSpec": {
+                "searchResultMode": "CHUNKS",
+                "chunkSpec": {"numPreviousChunks": 1, "numNextChunks": 1},
+            },
+        }
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            doc_future = pool.submit(_discovery_search, token, doc_body)
+            chunk_future = pool.submit(_discovery_search, token, chunk_body)
+            doc_data = doc_future.result()
+            try:
+                chunk_data = chunk_future.result()
+            except Exception as exc:
+                logger.warning(f"Passage search failed, using documents only: {exc}")
+                chunk_data = {}
+
+        doc_results = _document_results(doc_data, token)
+        full_ids = {r["doc_id"] for r in doc_results if r["full_document"]}
+        full_titles = {r["title"] for r in doc_results if r["full_document"]}
+        passages = [
+            p for p in _passage_results(chunk_data, full_ids)
+            if p["title"] not in full_titles
+        ]
+        passage_ids = {p["doc_id"] for p in passages}
+        snippet_only = [
+            r for r in doc_results
+            if not r["full_document"]
+            and r["doc_id"] not in passage_ids
+            and r["title"] not in full_titles
+        ]
+        results = [r for r in doc_results if r["full_document"]] + passages + snippet_only
+        for r in results:
+            r.pop("doc_id")
+
+        if not results:
+            logger.info(f"SERC search: no results for '{query}'")
+            return {"found": False, "message": "No relevant SERC documents found."}
+
+        logger.info(f"SERC search: {len(results)} results for '{query}'")
+        return {"found": True, "results": results}
+
+    except Exception as exc:
+        logger.error(f"SERC search error: {exc}")
+        return {"found": False, "error": str(exc)}
+
+
+# --- Tool definitions for Gemini -------------------------------------------
+
+_SERC_SEARCH_DECL = types.FunctionDeclaration(
+    name="search_serc_knowledge_base",
+    description=(
+        "Search SERC's knowledge base for wildlife rehabilitation protocols, "
+        "medical care, medications, wound care, husbandry, diet, species care sheets, "
+        "and SERC-specific policies and procedures. "
+        "Use this for any medical, care, protocol, or SERC-specific question."
+    ),
+    parameters=types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "query": types.Schema(
+                type=types.Type.STRING,
+                description="Search query to find relevant SERC documents",
+            )
+        },
+        required=["query"],
+    ),
+)
+
+TOOLS = [
+    types.Tool(function_declarations=[_SERC_SEARCH_DECL]),
+    types.Tool(google_search=types.GoogleSearch()),
+]
+
+TOOL_FUNCTIONS = {
+    "search_serc_knowledge_base": search_serc_knowledge_base,
+}
+
+
+# --- Agentic loop ----------------------------------------------------------
+
+def _history_to_contents(history: list[dict]) -> list[types.Content]:
+    """Convert stored history dicts to genai Content objects."""
+    contents = []
+    for msg in history:
+        contents.append(
+            types.Content(
+                role=msg["role"],
+                parts=[types.Part(text=msg["text"])],
+            )
+        )
+    return contents
+
+
+def _run_loop(history: list[dict], user_message: str) -> tuple[str, list[dict], list]:
+    """
+    Run the agentic loop synchronously.
+
+    Returns:
+        response_text   — final text answer from the model
+        updated_history — history list with the new exchange appended
+        grounding_chunks — list of source dicts for the frontend
+    """
+    contents = _history_to_contents(history)
+    contents.append(
+        types.Content(role="user", parts=[types.Part(text=user_message)])
+    )
+
+    grounding_chunks: list[dict] = []
+    config = types.GenerateContentConfig(
+        system_instruction=SYSTEM_PROMPT,
+        tools=TOOLS,
+        thinking_config=types.ThinkingConfig(
+            thinking_level=os.environ.get("GEMINI_THINKING_LEVEL", "LOW")
+        ),
+    )
+
+    for iteration in range(10):
+        response = _genai_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=contents,
+            config=config,
+        )
+
+        candidate = response.candidates[0]
+
+        # Collect Google Search grounding metadata
+        gm = getattr(candidate, "grounding_metadata", None)
+        if gm:
+            for chunk in getattr(gm, "grounding_chunks", []):
+                web = getattr(chunk, "web", None)
+                if web and getattr(web, "title", None):
+                    grounding_chunks.append(
+                        {"web": {"title": web.title, "uri": web.uri or ""}}
+                    )
+
+        # Check for function calls in the response
+        function_calls = [
+            part.function_call
+            for part in candidate.content.parts
+            if getattr(part, "function_call", None)
+        ]
+
+        if not function_calls:
+            # Final text response — done
+            text = "".join(
+                part.text
+                for part in candidate.content.parts
+                if getattr(part, "text", None)
+            )
+            updated_history = history + [
+                {"role": "user", "text": user_message},
+                {"role": "model", "text": text},
+            ]
+            return text, updated_history, grounding_chunks
+
+        # Execute function calls and feed results back
+        contents.append(candidate.content)
+        function_response_parts = []
+
+        for fc in function_calls:
+            func = TOOL_FUNCTIONS.get(fc.name)
+            if not func:
+                logger.warning(f"Unknown function called: {fc.name}")
+                continue
+
+            args = dict(fc.args) if fc.args else {}
+            result = func(**args)
+
+            # Add SERC search results to grounding_chunks for the frontend
+            if fc.name == "search_serc_knowledge_base" and result.get("found"):
+                for r in result.get("results", []):
+                    grounding_chunks.append({
+                        "retrieved_context": {
+                            "title": r["title"],
+                            "uri": r.get("uri", ""),
+                        }
+                    })
+
+            function_response_parts.append(
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        name=fc.name,
+                        response=result,
+                    )
+                )
+            )
+
+        # After several tool calls, nudge the model to stop searching and answer
+        if iteration >= 3:
+            function_response_parts.append(
+                types.Part(text=(
+                    "You have now searched the knowledge base multiple times. "
+                    "Please synthesize an answer from the information you have gathered so far. "
+                    "Do not make any more search calls."
+                ))
+            )
+        contents.append(types.Content(role="user", parts=function_response_parts))
+
+    # Fallback if loop maxes out
+    fallback = (
+        "Oh my shell, I got a bit tangled up trying to find that! "
+        "Please try asking again."
+    )
+    return fallback, history + [
+        {"role": "user", "text": user_message},
+        {"role": "model", "text": fallback},
+    ], grounding_chunks
+
+
+# --- API endpoints ---------------------------------------------------------
+
+
+class _SessionBody(BaseModel):
+    state: dict | None = None
+
+
+@app.post("/apps/susie_agent/users/{user_id}/sessions")
+async def create_session(user_id: str, body: _SessionBody | None = None):
+    """Create a new conversation session backed by Firestore."""
+    session_id = str(uuid.uuid4())
+    _get_db().collection("sessions").document(session_id).set({
+        "user_id": user_id,
+        "created_at": datetime.now(timezone.utc),
+        "history": [],
+    })
+    logger.info(f"New session created: {session_id}")
+    return {"id": session_id}
+
+
+class _RunBody(BaseModel):
+    app_name: str
+    user_id: str
+    session_id: str
+    new_message: dict
+
+
+@app.post("/run")
+async def run(body: _RunBody):
+    """Run one agent turn. Returns a list of events (ADK-compatible shape)."""
+    # Extract user text from the message parts
+    user_text = "".join(
+        p.get("text", "") if isinstance(p, dict) else getattr(p, "text", "")
+        for p in body.new_message.get("parts", [])
+    ).strip()
+
+    if not user_text:
+        raise HTTPException(status_code=400, detail="No message text provided")
+
+    # Load session history from Firestore
+    db = _get_db()
+    session_ref = db.collection("sessions").document(body.session_id)
+    session_snap = session_ref.get()
+    history: list[dict] = session_snap.to_dict().get("history", []) if session_snap.exists else []
+
+    # Run the agentic loop in a thread (blocking I/O)
+    response_text, updated_history, grounding_chunks = await asyncio.to_thread(
+        _run_loop, history, user_text
+    )
+
+    # Persist updated history (cap at 20 turns to control Firestore doc size)
+    session_ref.set({"history": updated_history[-20:]}, merge=True)
+
+    logger.info(
+        f"Session {body.session_id}: response ready, "
+        f"{len(grounding_chunks)} source(s)"
+    )
+
+    # Return in ADK-compatible event format
+    event: dict = {
+        "content": {
+            "role": "model",
+            "parts": [{"text": response_text}],
+        },
+    }
+    if grounding_chunks:
+        event["grounding_metadata"] = {"grounding_chunks": grounding_chunks}
+
+    return [event]
+
+
+# --- Gap tracking, feedback, admin (unchanged) -----------------------------
 
 
 class TrackGapRequest(BaseModel):
@@ -96,44 +547,35 @@ class GapUpdateRequest(BaseModel):
     volunteer_notes: str | None = None
 
 
-# --- Custom endpoints (gap tracking, feedback, admin) --------------------
-
-
 @app.post("/api/track-gap")
 async def track_gap(req: TrackGapRequest) -> dict:
-    """Log a knowledge gap after each chat exchange."""
-    db = _get_db()
     gap_id = uuid.uuid4().hex
-    db.collection("knowledge_gaps").document(gap_id).set(
-        {
-            "session_id": req.session_id,
-            "question": req.question,
-            "timestamp": datetime.now(timezone.utc),
-            "was_answered": req.was_answered,
-            "bot_response": req.response,
-            "sources": [],
-            "user_feedback": None,
-            "flagged": False,
-            "volunteer_notes": None,
-            "reviewed": False,
-            "reviewed_by": None,
-            "reviewed_at": None,
-        }
-    )
+    _get_db().collection("knowledge_gaps").document(gap_id).set({
+        "session_id": req.session_id,
+        "question": req.question,
+        "timestamp": datetime.now(timezone.utc),
+        "was_answered": req.was_answered,
+        "bot_response": req.response,
+        "sources": [],
+        "user_feedback": None,
+        "flagged": False,
+        "volunteer_notes": None,
+        "reviewed": False,
+        "reviewed_by": None,
+        "reviewed_at": None,
+    })
     return {"gap_id": gap_id}
 
 
 @app.post("/api/feedback")
 async def feedback(req: FeedbackRequest) -> dict:
-    """Record user feedback (thumbs up/down) on a response."""
     db = _get_db()
-    ref = db.collection("knowledge_gaps").document(req.message_id)
     update: dict = {"user_feedback": req.feedback}
     if req.feedback == "negative":
         update["flagged"] = True
     if req.notes:
         update["volunteer_notes"] = req.notes
-    ref.update(update)
+    db.collection("knowledge_gaps").document(req.message_id).update(update)
     return {"status": "ok"}
 
 
@@ -145,22 +587,18 @@ async def list_gaps(
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
-    """List knowledge gap records for admin review."""
     db = _get_db()
-    query = db.collection("knowledge_gaps").order_by(
+    q = db.collection("knowledge_gaps").order_by(
         "timestamp", direction=firestore.Query.DESCENDING
     )
     if reviewed is not None:
-        query = query.where(filter=firestore.FieldFilter("reviewed", "==", reviewed))
+        q = q.where(filter=firestore.FieldFilter("reviewed", "==", reviewed))
     if flagged is not None:
-        query = query.where(filter=firestore.FieldFilter("flagged", "==", flagged))
+        q = q.where(filter=firestore.FieldFilter("flagged", "==", flagged))
     if was_answered is not None:
-        query = query.where(
-            filter=firestore.FieldFilter("was_answered", "==", was_answered)
-        )
-    query = query.offset(offset).limit(limit)
+        q = q.where(filter=firestore.FieldFilter("was_answered", "==", was_answered))
     results = []
-    for doc in query.stream():
+    for doc in q.offset(offset).limit(limit).stream():
         data = doc.to_dict()
         data["id"] = doc.id
         results.append(data)
@@ -169,20 +607,16 @@ async def list_gaps(
 
 @app.patch("/api/gaps/{gap_id}")
 async def update_gap(gap_id: str, req: GapUpdateRequest) -> dict:
-    """Update a knowledge gap record (mark reviewed, add notes)."""
-    db = _get_db()
     updates = req.model_dump(exclude_none=True)
     if updates:
-        if "reviewed" in updates and updates["reviewed"]:
+        if updates.get("reviewed"):
             updates["reviewed_at"] = datetime.now(timezone.utc)
-        db.collection("knowledge_gaps").document(gap_id).update(updates)
+        _get_db().collection("knowledge_gaps").document(gap_id).update(updates)
     return {"status": "ok"}
 
 
-# --- Run -----------------------------------------------------------------
+# --- Run -------------------------------------------------------------------
 
 if __name__ == "__main__":
     import uvicorn
-
-    port = int(os.environ.get("PORT", 8000))
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))

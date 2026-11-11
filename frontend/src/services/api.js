@@ -4,7 +4,7 @@ const APP_NAME = "susie_agent";
 
 const api = axios.create({
   baseURL: process.env.REACT_APP_API_BASE_URL || "http://localhost:8000",
-  timeout: 60000,
+  timeout: 120000,
 });
 
 // Phrases Susie uses when she can't answer

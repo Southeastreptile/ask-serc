@@ -1,11 +1,24 @@
+import { useState } from "react";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Avatar from "@mui/material/Avatar";
+import IconButton from "@mui/material/IconButton";
+import Tooltip from "@mui/material/Tooltip";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import CheckIcon from "@mui/icons-material/Check";
 import ReactMarkdown from "react-markdown";
 import FeedbackButtons from "./FeedbackButtons";
 
 export default function MessageBubble({ message }) {
   const isUser = message.role === "user";
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(message.content).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
 
   return (
     <Box
@@ -75,8 +88,27 @@ export default function MessageBubble({ message }) {
             ))}
           </Box>
         )}
-        {!isUser && message.messageId && (
-          <FeedbackButtons messageId={message.messageId} />
+        {!isUser && (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25 }}>
+            <Tooltip title={copied ? "Copied!" : "Copy response"} placement="bottom">
+              <IconButton
+                onClick={handleCopy}
+                size="small"
+                sx={{
+                  color: copied ? "success.main" : "text.disabled",
+                  p: 0.5,
+                  "&:hover": { color: "text.secondary" },
+                }}
+              >
+                {copied ? (
+                  <CheckIcon sx={{ fontSize: 15 }} />
+                ) : (
+                  <ContentCopyIcon sx={{ fontSize: 15 }} />
+                )}
+              </IconButton>
+            </Tooltip>
+            {message.messageId && <FeedbackButtons messageId={message.messageId} />}
+          </Box>
         )}
       </Box>
     </Box>
