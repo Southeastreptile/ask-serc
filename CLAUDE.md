@@ -9,12 +9,12 @@ This repo is **public**. Anyone, including other people's AI agents, can read ev
 
 ### Never commit infrastructure identifiers
 Do not put any of these in tracked files (code, YAML, docs, comments, examples, commit messages):
-- Cloud Run service URLs (`*.run.app`) or any other live API URL
-- GCP project numbers or project IDs beyond the placeholder `ask-serc`
-- Service account emails, data store IDs, bucket paths with real names, Firestore document IDs
+- Hostnames, service URLs or any other live endpoint
+- Project numbers, account IDs, regions, or resource names (buckets, data stores, service accounts)
+- Firestore document IDs or any record content
 - API keys, tokens, `.env` contents, service account JSON
 
-Where a value is needed at build time, resolve it at build time (for example `gcloud run services describe ... --format='value(status.url)'`) or read it from Secret Manager or the Cloud Build trigger's substitutions. Examples use obvious placeholders like `https://ask-serc-api-CHANGEME.a.run.app`. Before every commit, run:
+Where a value is needed at build time, resolve it at build time or read it from the secret manager. Examples use obvious placeholders. Before every commit, run:
 
 ```bash
 git diff --cached | grep -nE 'run\.app|[0-9]{12}|iam\.gserviceaccount|AIza|BEGIN PRIVATE KEY' && echo "STOP: infra identifier in diff"
@@ -28,30 +28,30 @@ The frontend has to call the API, so the API URL is always visible in the browse
 
 Ask SERC is an internal tool for approved SERC rehabbers and volunteers, not a public chatbot.
 
-- **Front door:** `chat.southeastreptile.org` sits behind Cloudflare Access (Zero Trust). Who can sign in is managed in the Cloudflare dashboard, not in code.
-- **Backend:** every route depends on `require_user` or `require_admin` from `backend/auth.py`, which verifies the Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`). The Cloud Run URL is reachable directly, so this check is what actually protects it. It fails closed if config is missing.
+- **Front door:** the app's hostname sits behind an identity-aware proxy. Who can sign in is managed there, not in code.
+- **Backend:** every route depends on `require_user` or `require_admin` from `backend/auth.py`, which verifies the proxy's signed JWT (`Cf-Access-Jwt-Assertion`). The backend URL is reachable directly, so this check is what actually protects it. It fails closed if config is missing.
 - **Admin:** `GET /api/gaps`, `PATCH /api/gaps/{id}` and the `/admin` page require an email in `ADMIN_EMAILS`.
 - Never trust a user id, email or role sent in the request body. Use the verified `User` from the dependency.
 - Users can only touch their own sessions and their own feedback.
 - Cap `limit` on any list endpoint.
 - New endpoints are authenticated by default. `backend/tests/test_auth.py` fails if a route in `main.py` has no auth dependency.
-- `ASK_SERC_DEV_AUTH_EMAIL` is a local-dev bypass only; `auth.py` refuses to start with it on Cloud Run.
+- `ASK_SERC_DEV_AUTH_EMAIL` is a local-dev bypass only; `auth.py` refuses to start with it in production.
 
 ### Deploys
-A push to `main` deploys the backend straight to production; there is no staging. Do not push to `main` or trigger Cloud Build. Work on a branch and open a PR for a human to review.
+A push to `main` deploys the backend straight to production; there is no staging. Do not push to `main` or trigger a deploy. Work on a branch and open a PR for a human to review.
 
 ## Architecture
 
-- **Frontend**: React 19 + MUI v7, served by a Cloudflare Worker (`edge/`) that also proxies API paths to Cloud Run
-- **Backend**: Custom FastAPI agentic loop using `google-genai`, deployed to Cloud Run (us-east4)
+- **Frontend**: React 19 + MUI v7, served by the edge proxy in `edge/`, which also forwards API paths to the backend
+- **Backend**: Custom FastAPI agentic loop using `google-genai`, packaged as a container
 - **Agentic loop**: `backend/main.py` runs the loop directly — calls Gemini, handles tool calls, executes tools, feeds results back, loops until final answer
 - **Tools**:
-  - `search_serc_knowledge_base` — custom function calling Discovery Engine REST API. Runs two searches in parallel: document mode (top 3 `.txt`/`.md` hits, i.e. SOPs, are downloaded in full from GCS because standard-edition snippets truncate) and chunk mode (`searchResultMode: CHUNKS`, relevant passages from any file type incl. PDF/DOCX/PPTX). Results are merged and de-duplicated by document. Requires `ask-serc-api@` SA to have `roles/storage.objectViewer` on `gs://ask-serc-knowledge-base`.
+  - `search_serc_knowledge_base` — custom function calling Discovery Engine REST API. Runs two searches in parallel: document mode (top 3 `.txt`/`.md` hits, i.e. SOPs, are downloaded in full from GCS because standard-edition snippets truncate) and chunk mode (`searchResultMode: CHUNKS`, relevant passages from any file type incl. PDF/DOCX/PPTX). Results are merged and de-duplicated by document. Requires the backend's identity to have read access to the knowledge-base bucket.
   - `google_search` — Gemini built-in grounding tool (passed as `types.Tool(google_search=types.GoogleSearch())`)
 - **Generation**: Gemini 3.8 Flash via Vertex AI (`GEMINI_MODEL=gemini-3.8-flash`, `GOOGLE_CLOUD_LOCATION=global`)
 - **Sessions**: Firestore (`sessions/{session_id}` with `history` array — last 20 turns)
 - **Data store**: Firestore (knowledge gaps, feedback)
-- **Indexing**: Cloud Function syncs Google Drive files to GCS and registers in Discovery Engine (native PDF/DOCX parsing) daily via Cloud Scheduler
+- **Indexing**: a scheduled job syncs Google Drive files to Cloud Storage and registers them in Discovery Engine (native PDF/DOCX parsing) daily
 
 ## Key Files
 
@@ -59,7 +59,7 @@ A push to `main` deploys the backend straight to production; there is no staging
 - `backend/agents/susie_agent/prompt.py` — Susie persona + tool routing instructions (imported by `main.py`)
 - `backend/agents/susie_agent/agent.py` — Legacy ADK agent definition (not used at runtime; keep for reference)
 - `frontend/src/services/api.js` — Session creation, `/run` calls, source extraction, gap tracking
-- `functions/main.py` — Cloud Function: Drive → GCS sync + Discovery Engine registration
+- `functions/main.py` — scheduled job: Drive → Cloud Storage sync + Discovery Engine registration
 
 ## API Endpoints
 
@@ -71,7 +71,7 @@ A push to `main` deploys the backend straight to production; there is no staging
 - `PATCH /api/gaps/{gap_id}` — mark gap as reviewed, add notes (admin)
 - `GET /api/me` — current user's email and `is_admin`
 
-All endpoints require a valid Cloudflare Access JWT. `/api/gaps*` also require admin.
+All endpoints require a valid access JWT. `/api/gaps*` also require admin.
 
 ## Agentic Loop
 
@@ -119,9 +119,8 @@ Backend expects: `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `ADMIN_EMAILS`, `GCP_
 
 ## Deployment
 
-- **Backend**: push to `main` triggers Cloud Build, which deploys Cloud Run.
-- **Frontend + API proxy**: `cd edge && npm run deploy` (builds React, deploys the Worker). `API_ORIGIN` is a Worker secret.
-- **Access**: Cloudflare Zero Trust → Access → Applications → `chat.southeastreptile.org`. Its AUD tag and team domain are the `CF_ACCESS_AUD` / `CF_ACCESS_TEAM_DOMAIN` secrets.
-
-- **Sync function**: trigger manually with `?force=true` to re-index all Drive files
-- **Model**: set via `GEMINI_MODEL` env var in `cloudbuild.yaml`
+- **Backend**: merging to `main` deploys the container (see `cloudbuild.yaml`).
+- **Frontend + API proxy**: `cd edge && npm run deploy`. `API_ORIGIN` is a secret.
+- **Access**: configured in the identity-aware proxy; its audience tag and issuer are the `CF_ACCESS_AUD` / `CF_ACCESS_TEAM_DOMAIN` secrets.
+- **Sync job**: trigger manually with `?force=true` to re-index all Drive files
+- **Model**: set via `GEMINI_MODEL` in `cloudbuild.yaml`
