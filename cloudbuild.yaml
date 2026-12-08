@@ -6,8 +6,10 @@
 # Required substitution variables:
 #   _REGION           — GCP region for Cloud Run, e.g. us-east4
 #   _SERVICE_NAME     — Cloud Run service name, e.g. ask-serc-api
-#   _API_URL          — Full Cloud Run service URL (update after first deploy)
 #   _FIREBASE_PROJECT — Firebase project ID
+#
+# The Cloud Run URL is looked up at build time. Never hardcode it here:
+# this repo is public. See "Security rules" in CLAUDE.md.
 #
 # Required Secret Manager secrets:
 #   GOOGLE_SERVICE_ACCOUNT_JSON — raw JSON contents of the service account key
@@ -21,9 +23,7 @@
 substitutions:
   _REGION: us-east4
   _SERVICE_NAME: ask-serc-api
-  _API_URL: https://ask-serc-api-CHANGEME.a.run.app
   _FIREBASE_PROJECT: ask-serc
-  # GCP Project Number: PROJECT_NUMBER
 
 availableSecrets:
   secretManager: []
@@ -67,11 +67,17 @@ steps:
     entrypoint: npm
     args: [ci, --prefix, frontend]
 
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - gcloud run services describe $_SERVICE_NAME --region=$_REGION --format='value(status.url)' > /workspace/api_url && test -s /workspace/api_url
+
   - name: node:22
-    entrypoint: npm
-    args: [run, --prefix, frontend, build]
-    env:
-      - REACT_APP_API_BASE_URL=$_API_URL
+    entrypoint: bash
+    args:
+      - -c
+      - REACT_APP_API_BASE_URL="$$(cat /workspace/api_url)" npm run --prefix frontend build
 
   - name: node:22
     entrypoint: npx

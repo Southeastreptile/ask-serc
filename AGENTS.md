@@ -2,6 +2,36 @@
 
 RAG chatbot for Southeastern Reptile Conservation (SERC), voiced as "Susie" the box turtle ambassador. Built on Google Agent Development Kit (ADK).
 
+
+## Security rules (read before editing anything)
+
+This repo is **public**. Anyone, including other people's AI agents, can read every file and every past commit. Treat it that way.
+
+### Never commit infrastructure identifiers
+Do not put any of these in tracked files (code, YAML, docs, comments, examples, commit messages):
+- Cloud Run service URLs (`*.run.app`) or any other live API URL
+- GCP project numbers or project IDs beyond the placeholder `ask-serc`
+- Service account emails, data store IDs, bucket paths with real names, Firestore document IDs
+- API keys, tokens, `.env` contents, service account JSON
+
+Where a value is needed at build time, resolve it at build time (for example `gcloud run services describe ... --format='value(status.url)'`) or read it from Secret Manager or the Cloud Build trigger's substitutions. Examples use obvious placeholders like `https://ask-serc-api-CHANGEME.a.run.app`. Before every commit, run:
+
+```bash
+git diff --cached | grep -nE 'run\.app|[0-9]{12}|iam\.gserviceaccount|AIza|BEGIN PRIVATE KEY' && echo "STOP: infra identifier in diff"
+```
+
+### Hiding the URL is not access control
+The frontend has to call the API, so the API URL is always visible in the browser. Security comes from authentication, never from keeping the URL secret.
+
+- **Every endpoint requires a verified Firebase ID token** (Authorization: Bearer). Ask SERC is an internal tool for approved SERC rehabbers and volunteers, not a public chatbot. This includes `/run`, session creation, `/api/track-gap` and `/api/feedback`.
+- **Admin endpoints** (`GET /api/gaps`, `PATCH /api/gaps/{id}`, the `/admin` route) also require an admin claim or an allowlisted email.
+- Verify tokens server-side in FastAPI dependencies, per route. Never trust a user id, email or role sent in the request body.
+- Cap `limit` on any list endpoint.
+- New endpoints are authenticated by default. A route without an auth dependency must have a comment explaining why.
+
+### Deploys
+A push to `main` deploys straight to production; there is no staging. Do not push to `main` or trigger Cloud Build. Work on a branch and open a PR for a human to review.
+
 ## Architecture
 
 - **Frontend**: React 19 + MUI v7, deployed to Firebase Hosting
