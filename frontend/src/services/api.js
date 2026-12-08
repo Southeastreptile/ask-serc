@@ -2,10 +2,28 @@ import axios from "axios";
 
 const APP_NAME = "susie_agent";
 
+// Production: same origin (Cloudflare Worker proxies to the backend).
+// Local dev: set REACT_APP_API_BASE_URL=http://localhost:8000 in frontend/.env.local
 const api = axios.create({
-  baseURL: process.env.REACT_APP_API_BASE_URL || "http://localhost:8000",
+  baseURL: process.env.REACT_APP_API_BASE_URL || "",
   timeout: 120000,
 });
+
+// Cloudflare Access session expired: reload so Access can prompt for login again.
+api.interceptors.response.use(
+  (res) => res,
+  (err) => {
+    if (err?.response?.status === 401 && !process.env.REACT_APP_API_BASE_URL) {
+      window.location.reload();
+    }
+    return Promise.reject(err);
+  }
+);
+
+export async function getMe() {
+  const { data } = await api.get("/api/me");
+  return data;
+}
 
 // Phrases Susie uses when she can't answer
 const NO_ANSWER_PHRASES = [

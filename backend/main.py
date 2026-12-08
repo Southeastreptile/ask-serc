@@ -48,7 +48,7 @@ os.environ.setdefault("GOOGLE_CLOUD_LOCATION", LOCATION)
 
 # --- Now safe to import Google / FastAPI -----------------------------------
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
 from google.genai import types
@@ -57,6 +57,7 @@ from google.oauth2 import service_account
 from pydantic import BaseModel
 
 from agents.susie_agent.prompt import SYSTEM_PROMPT
+from auth import User, require_admin, require_user
 
 logging.basicConfig(
     level=logging.INFO,
@@ -89,9 +90,9 @@ app = FastAPI(title="Ask SERC API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Content-Type"],
 )
 
 _db: firestore.Client | None = None
@@ -462,11 +463,16 @@ class _SessionBody(BaseModel):
 
 
 @app.post("/apps/susie_agent/users/{user_id}/sessions")
-async def create_session(user_id: str, body: _SessionBody | None = None):
+async def create_session(
+    user_id: str,
+    body: _SessionBody | None = None,
+    user: User = Depends(require_user),
+):
     """Create a new conversation session backed by Firestore."""
     session_id = str(uuid.uuid4())
     _get_db().collection("sessions").document(session_id).set({
         "user_id": user_id,
+        "user_email": user.email,
         "created_at": datetime.now(timezone.utc),
         "history": [],
     })
@@ -482,7 +488,7 @@ class _RunBody(BaseModel):
 
 
 @app.post("/run")
-async def run(body: _RunBody):
+async def run(body: _RunBody, user: User = Depends(require_user)):
     """Run one agent turn. Returns a list of events (ADK-compatible shape)."""
     # Extract user text from the message parts
     user_text = "".join(
@@ -497,7 +503,12 @@ async def run(body: _RunBody):
     db = _get_db()
     session_ref = db.collection("sessions").document(body.session_id)
     session_snap = session_ref.get()
-    history: list[dict] = session_snap.to_dict().get("history", []) if session_snap.exists else []
+    if not session_snap.exists:
+        raise HTTPException(status_code=404, detail="Session not found")
+    session_data = session_snap.to_dict()
+    if session_data.get("user_email") != user.email:
+        raise HTTPException(status_code=404, detail="Session not found")
+    history: list[dict] = session_data.get("history", [])
 
     # Run the agentic loop in a thread (blocking I/O)
     response_text, updated_history, grounding_chunks = await asyncio.to_thread(
@@ -543,15 +554,15 @@ class FeedbackRequest(BaseModel):
 
 class GapUpdateRequest(BaseModel):
     reviewed: bool | None = None
-    reviewed_by: str | None = None
     volunteer_notes: str | None = None
 
 
 @app.post("/api/track-gap")
-async def track_gap(req: TrackGapRequest) -> dict:
+async def track_gap(req: TrackGapRequest, user: User = Depends(require_user)) -> dict:
     gap_id = uuid.uuid4().hex
     _get_db().collection("knowledge_gaps").document(gap_id).set({
         "session_id": req.session_id,
+        "user_email": user.email,
         "question": req.question,
         "timestamp": datetime.now(timezone.utc),
         "was_answered": req.was_answered,
@@ -568,14 +579,19 @@ async def track_gap(req: TrackGapRequest) -> dict:
 
 
 @app.post("/api/feedback")
-async def feedback(req: FeedbackRequest) -> dict:
+async def feedback(req: FeedbackRequest, user: User = Depends(require_user)) -> dict:
     db = _get_db()
+    ref = db.collection("knowledge_gaps").document(req.message_id)
+    snap = ref.get()
+    # Users may only give feedback on their own exchanges.
+    if not snap.exists or snap.to_dict().get("user_email") != user.email:
+        raise HTTPException(status_code=404, detail="Not found")
     update: dict = {"user_feedback": req.feedback}
     if req.feedback == "negative":
         update["flagged"] = True
     if req.notes:
         update["volunteer_notes"] = req.notes
-    db.collection("knowledge_gaps").document(req.message_id).update(update)
+    ref.update(update)
     return {"status": "ok"}
 
 
@@ -584,8 +600,9 @@ async def list_gaps(
     reviewed: bool | None = None,
     flagged: bool | None = None,
     was_answered: bool | None = None,
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=10000),
+    admin: User = Depends(require_admin),
 ) -> list[dict]:
     db = _get_db()
     q = db.collection("knowledge_gaps").order_by(
@@ -606,13 +623,23 @@ async def list_gaps(
 
 
 @app.patch("/api/gaps/{gap_id}")
-async def update_gap(gap_id: str, req: GapUpdateRequest) -> dict:
+async def update_gap(
+    gap_id: str,
+    req: GapUpdateRequest,
+    admin: User = Depends(require_admin),
+) -> dict:
     updates = req.model_dump(exclude_none=True)
     if updates:
         if updates.get("reviewed"):
             updates["reviewed_at"] = datetime.now(timezone.utc)
+            updates["reviewed_by"] = admin.email
         _get_db().collection("knowledge_gaps").document(gap_id).update(updates)
     return {"status": "ok"}
+
+
+@app.get("/api/me")
+async def me(user: User = Depends(require_user)) -> dict:
+    return {"email": user.email, "is_admin": user.is_admin}
 
 
 # --- Run -------------------------------------------------------------------

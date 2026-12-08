@@ -23,18 +23,23 @@ git diff --cached | grep -nE 'run\.app|[0-9]{12}|iam\.gserviceaccount|AIza|BEGIN
 ### Hiding the URL is not access control
 The frontend has to call the API, so the API URL is always visible in the browser. Security comes from authentication, never from keeping the URL secret.
 
-- **Every endpoint requires a verified Firebase ID token** (Authorization: Bearer). Ask SERC is an internal tool for approved SERC rehabbers and volunteers, not a public chatbot. This includes `/run`, session creation, `/api/track-gap` and `/api/feedback`.
-- **Admin endpoints** (`GET /api/gaps`, `PATCH /api/gaps/{id}`, the `/admin` route) also require an admin claim or an allowlisted email.
-- Verify tokens server-side in FastAPI dependencies, per route. Never trust a user id, email or role sent in the request body.
+Ask SERC is an internal tool for approved SERC rehabbers and volunteers, not a public chatbot.
+
+- **Front door:** `chat.southeastreptile.org` sits behind Cloudflare Access (Zero Trust). Who can sign in is managed in the Cloudflare dashboard, not in code.
+- **Backend:** every route depends on `require_user` or `require_admin` from `backend/auth.py`, which verifies the Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`). The Cloud Run URL is reachable directly, so this check is what actually protects it. It fails closed if config is missing.
+- **Admin:** `GET /api/gaps`, `PATCH /api/gaps/{id}` and the `/admin` page require an email in `ADMIN_EMAILS`.
+- Never trust a user id, email or role sent in the request body. Use the verified `User` from the dependency.
+- Users can only touch their own sessions and their own feedback.
 - Cap `limit` on any list endpoint.
-- New endpoints are authenticated by default. A route without an auth dependency must have a comment explaining why.
+- New endpoints are authenticated by default. `backend/tests/test_auth.py` fails if a route in `main.py` has no auth dependency.
+- `ASK_SERC_DEV_AUTH_EMAIL` is a local-dev bypass only; `auth.py` refuses to start with it on Cloud Run.
 
 ### Deploys
-A push to `main` deploys straight to production; there is no staging. Do not push to `main` or trigger Cloud Build. Work on a branch and open a PR for a human to review.
+A push to `main` deploys the backend straight to production; there is no staging. Do not push to `main` or trigger Cloud Build. Work on a branch and open a PR for a human to review.
 
 ## Architecture
 
-- **Frontend**: React 19 + MUI v7, deployed to Firebase Hosting
+- **Frontend**: React 19 + MUI v7, served by a Cloudflare Worker (`edge/`) that also proxies API paths to Cloud Run
 - **Backend**: Google ADK `api_server` with custom FastAPI endpoints, deployed to Cloud Run (us-east4)
 - **Agent**: Single ADK agent (`susie_agent`) with two tools:
   - `VertexAiSearchTool` — SERC knowledge base (medical, rehab, husbandry, diet, protocols)

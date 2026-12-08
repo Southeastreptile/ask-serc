@@ -33,7 +33,7 @@ export default function AdminView() {
   }, [fetchGaps]);
 
   const handleMarkReviewed = async (id) => {
-    await updateGap(id, { reviewed: true, reviewed_by: "volunteer" });
+    await updateGap(id, { reviewed: true });
     fetchGaps();
   };
 

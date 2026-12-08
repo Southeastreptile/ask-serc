@@ -47,3 +47,8 @@ knowledge-base/
 
 # Python backend virtualenv
 backend/venv/
+
+# Cloudflare
+edge/node_modules/
+edge/.wrangler/
+.dev.vars

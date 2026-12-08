@@ -1,29 +1,25 @@
 # Cloud Build pipeline — Ask SERC
 #
-# Builds and deploys the FastAPI backend (Cloud Run) and React frontend
-# (Firebase Hosting) in a single pipeline.
+# Builds and deploys the FastAPI backend to Cloud Run.
+# The frontend deploys separately to Cloudflare (see edge/).
 #
 # Required substitution variables:
 #   _REGION           — GCP region for Cloud Run, e.g. us-east4
 #   _SERVICE_NAME     — Cloud Run service name, e.g. ask-serc-api
-#   _FIREBASE_PROJECT — Firebase project ID
-#
-# The Cloud Run URL is looked up at build time. Never hardcode it here:
-# this repo is public. See "Security rules" in CLAUDE.md.
 #
 # Required Secret Manager secrets:
 #   GOOGLE_SERVICE_ACCOUNT_JSON — raw JSON contents of the service account key
 #   FRONTEND_ORIGIN             — comma-separated allowed CORS origins
 #   GCP_PROJECT_ID              — GCP project ID
 #   DATASTORE_ID                — Full Discovery Engine data store resource path
+#   CF_ACCESS_TEAM_DOMAIN       — https://<team>.cloudflareaccess.com
+#   CF_ACCESS_AUD               — Access application AUD tag
+#   ADMIN_EMAILS                — comma-separated admin emails
 #
-# Firebase deploy uses ADC (Cloud Build SA) — no FIREBASE_TOKEN needed.
-# Grant Cloud Build SA roles/firebasehosting.admin on the project.
 
 substitutions:
   _REGION: us-east4
   _SERVICE_NAME: ask-serc-api
-  _FIREBASE_PROJECT: ask-serc
 
 availableSecrets:
   secretManager: []
@@ -55,39 +51,13 @@ steps:
       - --image=gcr.io/$PROJECT_ID/$_SERVICE_NAME:latest
       - --region=$_REGION
       - --platform=managed
+      # IAM is open so Cloudflare can reach it; every route verifies the
+      # Cloudflare Access JWT in backend/auth.py and rejects everything else.
       - --allow-unauthenticated
-      - --set-secrets=GOOGLE_SERVICE_ACCOUNT_JSON=GOOGLE_SERVICE_ACCOUNT_JSON:latest,FRONTEND_ORIGIN=FRONTEND_ORIGIN:latest,GCP_PROJECT_ID=GCP_PROJECT_ID:latest,DATASTORE_ID=DATASTORE_ID:latest
+      - --set-secrets=GOOGLE_SERVICE_ACCOUNT_JSON=GOOGLE_SERVICE_ACCOUNT_JSON:latest,FRONTEND_ORIGIN=FRONTEND_ORIGIN:latest,GCP_PROJECT_ID=GCP_PROJECT_ID:latest,DATASTORE_ID=DATASTORE_ID:latest,CF_ACCESS_TEAM_DOMAIN=CF_ACCESS_TEAM_DOMAIN:latest,CF_ACCESS_AUD=CF_ACCESS_AUD:latest,ADMIN_EMAILS=ADMIN_EMAILS:latest
       - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_LOCATION=global,GEMINI_MODEL=gemini-3.8-flash
       - --min-instances=1
       - --cpu-boost
-
-  # ── Frontend ─────────────────────────────────────────────────────────────
-
-  - name: node:22
-    entrypoint: npm
-    args: [ci, --prefix, frontend]
-
-  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
-    entrypoint: bash
-    args:
-      - -c
-      - gcloud run services describe $_SERVICE_NAME --region=$_REGION --format='value(status.url)' > /workspace/api_url && test -s /workspace/api_url
-
-  - name: node:22
-    entrypoint: bash
-    args:
-      - -c
-      - REACT_APP_API_BASE_URL="$$(cat /workspace/api_url)" npm run --prefix frontend build
-
-  - name: node:22
-    entrypoint: npx
-    args:
-      - --yes
-      - firebase-tools
-      - deploy
-      - --only=hosting
-      - --project=$_FIREBASE_PROJECT
-      - --non-interactive
 
 images:
   - gcr.io/$PROJECT_ID/$_SERVICE_NAME:$BUILD_ID

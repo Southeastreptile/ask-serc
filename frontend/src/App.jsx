@@ -1,11 +1,35 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import { v4 as uuidv4 } from "uuid";
 import ChatWindow from "./components/ChatWindow";
-import AdminView from "./components/AdminView";
-import { createSession } from "./services/api";
+import { createSession, getMe } from "./services/api";
+
+// Admin UI is only downloaded for admins. The backend enforces this too.
+const AdminView = lazy(() => import("./components/AdminView"));
+
+function AdminRoute() {
+  const [state, setState] = useState("loading");
+  useEffect(() => {
+    getMe()
+      .then((me) => setState(me.is_admin ? "ok" : "denied"))
+      .catch(() => setState("denied"));
+  }, []);
+  if (state === "loading") return null;
+  if (state === "denied") {
+    return (
+      <Box sx={{ textAlign: "center", py: 8 }}>
+        <Typography color="text.secondary">You don't have access to this page.</Typography>
+      </Box>
+    );
+  }
+  return (
+    <Suspense fallback={null}>
+      <AdminView />
+    </Suspense>
+  );
+}
 
 function Header() {
   return (
@@ -141,7 +165,7 @@ export default function App() {
                 )
               }
             />
-            <Route path="/admin" element={<AdminView />} />
+            <Route path="/admin" element={<AdminRoute />} />
           </Routes>
         </Box>
         <Footer />
