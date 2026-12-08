@@ -20,6 +20,9 @@ Where a value is needed at build time, resolve it at build time (for example `gc
 git diff --cached | grep -nE 'run\.app|[0-9]{12}|iam\.gserviceaccount|AIza|BEGIN PRIVATE KEY' && echo "STOP: infra identifier in diff"
 ```
 
+### README stays provider-agnostic
+README.md never says where Ask SERC is hosted (no hosting providers, regions, hostnames or deploy targets). Setup and deploy instructions stay general. Hosting specifics live outside this repo.
+
 ### Hiding the URL is not access control
 The frontend has to call the API, so the API URL is always visible in the browser. Security comes from authentication, never from keeping the URL secret.
 
