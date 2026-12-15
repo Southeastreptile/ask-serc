@@ -121,3 +121,14 @@ def test_every_main_route_is_authenticated():
                for d in fn.decorator_list):
             src = ast.unparse(fn.args)
             assert "require_user" in src or "require_admin" in src, f"{fn.name} has no auth dependency"
+
+
+def test_public_docs_routes_are_disabled():
+    """Static check: FastAPI's built-in docs routes bypass auth, so main.py must turn them off."""
+    import ast, pathlib
+    tree = ast.parse(pathlib.Path(__file__).parent.parent.joinpath("main.py").read_text())
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "FastAPI"]
+    assert len(calls) == 1
+    kwargs = {k.arg: ast.unparse(k.value) for k in calls[0].keywords}
+    for name in ("docs_url", "redoc_url", "openapi_url"):
+        assert kwargs.get(name) == "None", f"{name} must be None"
