@@ -51,9 +51,11 @@ steps:
       - --image=gcr.io/$PROJECT_ID/$_SERVICE_NAME:latest
       - --region=$_REGION
       - --platform=managed
-      # IAM is open so Cloudflare can reach it; every route verifies the
-      # Cloudflare Access JWT in backend/auth.py and rejects everything else.
-      - --allow-unauthenticated
+      # The invoker IAM check is turned off on the service itself (one-time setup:
+      # `gcloud run services update ... --no-invoker-iam-check`) so Cloudflare can
+      # reach it, and deploys keep that setting. Don't add --allow-unauthenticated:
+      # org policy blocks allUsers. Every route verifies the Cloudflare Access JWT
+      # in backend/auth.py and rejects everything else.
       - --set-secrets=GOOGLE_SERVICE_ACCOUNT_JSON=GOOGLE_SERVICE_ACCOUNT_JSON:latest,FRONTEND_ORIGIN=FRONTEND_ORIGIN:latest,GCP_PROJECT_ID=GCP_PROJECT_ID:latest,DATASTORE_ID=DATASTORE_ID:latest,CF_ACCESS_TEAM_DOMAIN=CF_ACCESS_TEAM_DOMAIN:latest,CF_ACCESS_AUD=CF_ACCESS_AUD:latest,ADMIN_EMAILS=ADMIN_EMAILS:latest
       - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_LOCATION=global,GEMINI_MODEL=gemini-3.8-flash
       - --min-instances=1

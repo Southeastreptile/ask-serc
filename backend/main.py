@@ -86,7 +86,8 @@ _origins = [
     if o.strip()
 ]
 
-app = FastAPI(title="Ask SERC API")
+# The auto-generated docs routes have no auth dependency, so they are turned off.
+app = FastAPI(title="Ask SERC API", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,
