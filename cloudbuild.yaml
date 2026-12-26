@@ -6,6 +6,7 @@
 # Required substitution variables:
 #   _REGION           — GCP region for Cloud Run, e.g. us-east4
 #   _SERVICE_NAME     — Cloud Run service name, e.g. ask-serc-api
+#   _TENANT           — folder under tenants/ with the rescue's settings
 #
 # Required Secret Manager secrets:
 #   GOOGLE_SERVICE_ACCOUNT_JSON — raw JSON contents of the service account key
@@ -20,6 +21,7 @@
 substitutions:
   _REGION: us-east4
   _SERVICE_NAME: ask-serc-api
+  _TENANT: serc
 
 availableSecrets:
   secretManager: []
@@ -34,7 +36,10 @@ steps:
       - gcr.io/$PROJECT_ID/$_SERVICE_NAME:$BUILD_ID
       - --tag
       - gcr.io/$PROJECT_ID/$_SERVICE_NAME:latest
-      - backend
+      # Build from the repo root so tenants/ is included (see backend/Dockerfile).
+      - --file
+      - backend/Dockerfile
+      - .
 
   - name: gcr.io/cloud-builders/docker
     args:
@@ -57,7 +62,7 @@ steps:
       # org policy blocks allUsers. Every route verifies the Cloudflare Access JWT
       # in backend/auth.py and rejects everything else.
       - --set-secrets=GOOGLE_SERVICE_ACCOUNT_JSON=GOOGLE_SERVICE_ACCOUNT_JSON:latest,FRONTEND_ORIGIN=FRONTEND_ORIGIN:latest,GCP_PROJECT_ID=GCP_PROJECT_ID:latest,DATASTORE_ID=DATASTORE_ID:latest,CF_ACCESS_TEAM_DOMAIN=CF_ACCESS_TEAM_DOMAIN:latest,CF_ACCESS_AUD=CF_ACCESS_AUD:latest,ADMIN_EMAILS=ADMIN_EMAILS:latest
-      - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_LOCATION=global,GEMINI_MODEL=gemini-3.8-flash
+      - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_LOCATION=global,GEMINI_MODEL=gemini-3.8-flash,TENANT=$_TENANT
       - --min-instances=1
       - --cpu-boost
 

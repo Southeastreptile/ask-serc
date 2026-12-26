@@ -1,6 +1,7 @@
 import Box from "@mui/material/Box";
 import Avatar from "@mui/material/Avatar";
 import { keyframes } from "@mui/system";
+import tenant, { AVATAR_URL } from "../tenant";
 
 const bounce = keyframes`
   0%, 60%, 100% { transform: translateY(0); }
@@ -26,11 +27,11 @@ export default function TypingIndicator() {
   return (
     <Box sx={{ display: "flex", gap: 1.5, mb: 2 }}>
       <Avatar
-        src="/images/susie-avatar.png"
-        alt="Susie"
+        src={AVATAR_URL}
+        alt={tenant.ambassador.name}
         sx={{ width: 56, height: 56, bgcolor: "secondary.main", fontSize: 18 }}
       >
-        🐢
+        {tenant.ambassador.emoji}
       </Avatar>
       <Box
         sx={{

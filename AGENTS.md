@@ -43,29 +43,29 @@ A push to `main` deploys the backend straight to production; there is no staging
 ## Architecture
 
 - **Frontend**: React 19 + MUI v7, served by the edge proxy in `edge/`, which also forwards API paths to the backend
-- **Backend**: Google ADK `api_server` with custom FastAPI endpoints, packaged as a container
-- **Agent**: Single ADK agent (`susie_agent`) with two tools:
-  - `VertexAiSearchTool` — SERC knowledge base (medical, rehab, husbandry, diet, protocols)
-  - `google_search` — general species info, natural history, identification
-- **Generation**: Gemini 3 Flash Preview via Vertex AI
-- **Data store**: Firestore (knowledge gaps, feedback — NOT conversations; ADK handles session state)
+- **Backend**: Custom FastAPI agentic loop using `google-genai` (no ADK), packaged as a container
+- **Tools**:
+  - `search_knowledge_base` — the rescue's Discovery Engine knowledge base (medical, rehab, husbandry, diet, protocols)
+  - `google_search` — Gemini grounding for general species info, natural history, identification
+- **Generation**: Gemini 3.8 Flash via Vertex AI
+- **Data store**: Firestore (sessions, knowledge gaps, feedback)
+- **Rescue settings**: everything specific to one rescue lives in `tenants/<name>/`, chosen by `TENANT`
 - **Indexing**: a scheduled job syncs Google Drive files to Cloud Storage and registers them in Discovery Engine (native PDF/DOCX parsing) daily
 
 ## Key Files
 
-- `backend/main.py` — Creates ADK FastAPI app via `get_fast_api_app()`, mounts custom endpoints for gap tracking, feedback, and admin
-- `backend/agents/susie_agent/agent.py` — Agent definition: model, tools, instruction
-- `backend/agents/susie_agent/prompt.py` — Susie persona + tool routing instructions
-- `frontend/src/services/api.js` — ADK session/run calls + custom gap tracking
+- `backend/main.py` — FastAPI app: agentic loop, all API endpoints, Discovery Engine search
+- `tenants/<name>/` — everything specific to one rescue: `tenant.json` (names, region, wording, colors), `persona.md` (the ambassador's persona) and `images/` (logo, avatar). `TENANT` picks the folder; SERC is `tenants/serc/`
+- `backend/tenant.py` — loads the tenant folder and builds the system prompt
+- `backend/prompt_template.py` — shared instructions and safety rules for every ambassador; `{placeholders}` are filled from `tenant.json`
+- `frontend/scripts/load-tenant.js` — runs before `npm start`/`build`/`test`; copies `tenant.json` to `src/tenant.generated.json` and images to `public/tenant/` (both gitignored)
+- `frontend/src/services/api.js` — session/run calls + gap tracking
 - `functions/main.py` — scheduled job: Drive → Cloud Storage sync + Discovery Engine registration (native parsing)
 
-## ADK API Endpoints (built-in)
+## API Endpoints
 
-- `POST /apps/susie_agent/users/{user_id}/sessions` — create session
+- `POST /apps/{app_name}/users/{user_id}/sessions` — create session (`app_name` is ignored)
 - `POST /run` — send message to agent (returns list of events)
-- `GET /apps/susie_agent/users/{user_id}/sessions/{session_id}` — get session with history
-
-## Custom Endpoints (mounted on same app)
 
 - `POST /api/track-gap` — log knowledge gap after each exchange
 - `POST /api/feedback` — thumbs up/down on a response

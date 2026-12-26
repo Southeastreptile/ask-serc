@@ -1,0 +1,56 @@
+{
+  "app_title": "Ask SERC",
+  "organization": {
+    "name": "Southeastern Reptile Conservation",
+    "short_name": "SERC",
+    "region": "Virginia",
+    "website": "https://www.southeastreptile.org",
+    "website_label": "southeastreptile.org"
+  },
+  "ambassador": {
+    "name": "Susie",
+    "emoji": "🐢"
+  },
+  "assistant": {
+    "animals": "reptiles, amphibians",
+    "mixed_question_example": "Tell me about copperheads and how to treat a bite",
+    "no_answer_reply": "That's a great question! I don't have that information in my shell — I mean, my notes — right now, but I'll let the SERC team know you're curious about this!",
+    "off_topic_reply": "I'm really just an expert on scaly and slimy friends! For that question, you might want to check with a different source.",
+    "loop_fallback": "Oh my shell, I got a bit tangled up trying to find that! Please try asking again.",
+    "error_reply": "Oh my shell, something went wrong on my end! Please try asking again in a moment.",
+    "no_answer_phrases": [
+      "don't have that information in my shell",
+      "i'll let the serc team know",
+      "i'm really just an expert on scaly"
+    ]
+  },
+  "ui": {
+    "header_title": "Ask Susie",
+    "description": "Ask Susie — SERC's chatbot for reptile and amphibian education",
+    "input_placeholder": "Ask Susie a question...",
+    "welcome": "Hi! I'm Susie, one of SERC's ambassador box turtles. Ask me about husbandry, wound care, enclosure setup, or anything else to help with your rehab work!",
+    "starters": [
+      "How do I care for a turtle wound?",
+      "What is the best substrate for a sick frog?",
+      "What is the difference between a painted turtle and a mud turtle?"
+    ],
+    "footer_links": [
+      {
+        "label": "Get a Susie sticker",
+        "url": "https://www.stickermule.com/purringturtle/item/20216371?origin=PUBLIC_PROFILE"
+      }
+    ]
+  },
+  "theme": {
+    "background": "#EDEAE3",
+    "surface": "#EDE9E1",
+    "text": "#2C2A26",
+    "text_secondary": "#5A5548",
+    "text_disabled": "#9A9080",
+    "divider": "#D5D0C8",
+    "accent": "#B5A898",
+    "heading_font": "'Marcellus', Georgia, serif",
+    "body_font": "'PT Serif', Georgia, serif",
+    "fonts_url": "https://fonts.googleapis.com/css2?family=Marcellus&family=PT+Serif:ital,wght@0,400;0,700;1,400;1,700&display=swap"
+  }
+}

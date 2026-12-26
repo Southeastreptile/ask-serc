@@ -8,6 +8,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
 import ReactMarkdown from "react-markdown";
 import FeedbackButtons from "./FeedbackButtons";
+import tenant, { AVATAR_URL } from "../tenant";
 
 export default function MessageBubble({ message }) {
   const isUser = message.role === "user";
@@ -31,11 +32,11 @@ export default function MessageBubble({ message }) {
     >
       {!isUser && (
         <Avatar
-          src="/images/susie-avatar.png"
-          alt="Susie"
+          src={AVATAR_URL}
+          alt={tenant.ambassador.name}
           sx={{ width: 72, height: 72, bgcolor: "secondary.main", fontSize: 18, flexShrink: 0 }}
         >
-          🐢
+          {tenant.ambassador.emoji}
         </Avatar>
       )}
       <Box sx={{ maxWidth: "75%" }}>
@@ -75,7 +76,6 @@ export default function MessageBubble({ message }) {
                     fontSize: 11,
                     color: "text.secondary",
                     textDecoration: "underline",
-                    fontFamily: "'PT Serif', Georgia, serif",
                   }}
                 >
                   {s.title}

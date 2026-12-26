@@ -1,6 +1,8 @@
 import axios from "axios";
+import tenant from "../tenant";
 
-const APP_NAME = "susie_agent";
+// The backend ignores the app name in the path; it's kept for the ADK-style API shape.
+const APP_NAME = "assistant";
 
 // Production: same origin (Cloudflare Worker proxies to the backend).
 // Local dev: set REACT_APP_API_BASE_URL=http://localhost:8000 in frontend/.env.local
@@ -25,15 +27,13 @@ export async function getMe() {
   return data;
 }
 
-// Phrases Susie uses when she can't answer
+// Phrases the ambassador uses when she can't answer: general ones plus the rescue's own
 const NO_ANSWER_PHRASES = [
   "i don't have that information",
-  "don't have that information in my shell",
-  "i'll let the serc team know",
-  "i'm really just an expert on scaly",
   "you might want to check with a different source",
   "i don't have enough information",
   "my notes don't cover",
+  ...(tenant.assistant.no_answer_phrases || []).map((p) => p.toLowerCase()),
 ];
 
 function wasAnswered(text) {
@@ -101,7 +101,7 @@ function extractSources(events) {
 }
 
 /**
- * Send a message to Susie via ADK /run endpoint.
+ * Send a message to the ambassador via the /run endpoint.
  * Returns { response, gapId, wasAnswered, sources }.
  */
 export async function sendMessage(userId, sessionId, message) {
@@ -128,8 +128,7 @@ export async function sendMessage(userId, sessionId, message) {
   }
 
   if (!responseText) {
-    responseText =
-      "Oh my shell, something went wrong on my end! Please try asking again in a moment.";
+    responseText = tenant.assistant.error_reply;
   }
 
   const answered = wasAnswered(responseText);

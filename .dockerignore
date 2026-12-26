@@ -1,0 +1,15 @@
+# The backend image is built from the repo root (docker build -f backend/Dockerfile .).
+# Send only the backend and the rescue settings; never secrets or local files.
+*
+!backend/
+!tenants/
+**/__pycache__/
+**/*.py[cod]
+backend/venv/
+backend/.venv/
+backend/.env
+backend/.env.*
+backend/tests/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/

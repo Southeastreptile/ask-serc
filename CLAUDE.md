@@ -46,7 +46,7 @@ A push to `main` deploys the backend straight to production; there is no staging
 - **Backend**: Custom FastAPI agentic loop using `google-genai`, packaged as a container
 - **Agentic loop**: `backend/main.py` runs the loop directly — calls Gemini, handles tool calls, executes tools, feeds results back, loops until final answer
 - **Tools**:
-  - `search_serc_knowledge_base` — custom function calling Discovery Engine REST API. Runs two searches in parallel: document mode (top 3 `.txt`/`.md` hits, i.e. SOPs, are downloaded in full from GCS because standard-edition snippets truncate) and chunk mode (`searchResultMode: CHUNKS`, relevant passages from any file type incl. PDF/DOCX/PPTX). Results are merged and de-duplicated by document. Requires the backend's identity to have read access to the knowledge-base bucket.
+  - `search_knowledge_base` — custom function calling Discovery Engine REST API. Runs two searches in parallel: document mode (top 3 `.txt`/`.md` hits, i.e. SOPs, are downloaded in full from GCS because standard-edition snippets truncate) and chunk mode (`searchResultMode: CHUNKS`, relevant passages from any file type incl. PDF/DOCX/PPTX). Results are merged and de-duplicated by document. Requires the backend's identity to have read access to the knowledge-base bucket.
   - `google_search` — Gemini built-in grounding tool (passed as `types.Tool(google_search=types.GoogleSearch())`)
 - **Generation**: Gemini 3.8 Flash via Vertex AI (`GEMINI_MODEL=gemini-3.8-flash`, `GOOGLE_CLOUD_LOCATION=global`)
 - **Sessions**: Firestore (`sessions/{session_id}` with `history` array — last 20 turns)
@@ -56,14 +56,16 @@ A push to `main` deploys the backend straight to production; there is no staging
 ## Key Files
 
 - `backend/main.py` — FastAPI app: agentic loop (`_run_loop`), all API endpoints, Discovery Engine search function
-- `backend/agents/susie_agent/prompt.py` — Susie persona + tool routing instructions (imported by `main.py`)
-- `backend/agents/susie_agent/agent.py` — Legacy ADK agent definition (not used at runtime; keep for reference)
+- `tenants/<name>/` — everything specific to one rescue: `tenant.json` (names, region, wording, colors), `persona.md` (the ambassador's persona) and `images/` (logo, avatar). `TENANT` picks the folder; SERC is `tenants/serc/`
+- `backend/tenant.py` — loads the tenant folder and builds the system prompt
+- `backend/prompt_template.py` — shared instructions and safety rules for every ambassador; `{placeholders}` are filled from `tenant.json`
+- `frontend/scripts/load-tenant.js` — runs before `npm start`/`build`/`test`; copies `tenant.json` to `src/tenant.generated.json` and images to `public/tenant/` (both gitignored)
 - `frontend/src/services/api.js` — Session creation, `/run` calls, source extraction, gap tracking
 - `functions/main.py` — scheduled job: Drive → Cloud Storage sync + Discovery Engine registration
 
 ## API Endpoints
 
-- `POST /apps/susie_agent/users/{user_id}/sessions` — create session (returns `{id}`)
+- `POST /apps/{app_name}/users/{user_id}/sessions` — create session (returns `{id}`; `app_name` is ignored)
 - `POST /run` — run one agent turn (returns list of events with `content.parts[].text` and optional `grounding_metadata`)
 - `POST /api/track-gap` — log knowledge gap after each exchange
 - `POST /api/feedback` — thumbs up/down on a response
@@ -80,7 +82,7 @@ _run_loop(history, user_message):
   1. Convert history to genai Content objects
   2. Call Gemini (model + system prompt + tools)
   3. If response has function_calls:
-       - Execute each (search_serc_knowledge_base or unknown)
+       - Execute each (search_knowledge_base or unknown)
        - google_search is handled natively by Gemini grounding
        - Append function responses to contents
        - Loop (max 10 iterations)
@@ -115,7 +117,7 @@ Matches the SERC website. Key tokens:
 
 ## Environment Variables
 
-Backend expects: `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `ADMIN_EMAILS`, `GCP_PROJECT_ID`, `DATASTORE_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_CLOUD_LOCATION`, `GEMINI_MODEL`, `FRONTEND_ORIGIN`, `GEMINI_THINKING_LEVEL` (optional, default `LOW`; `MEDIUM`/`HIGH` = slower but deeper reasoning)
+Backend expects: `TENANT` (default `serc`), `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `ADMIN_EMAILS`, `GCP_PROJECT_ID`, `DATASTORE_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_CLOUD_LOCATION`, `GEMINI_MODEL`, `FRONTEND_ORIGIN`, `GEMINI_THINKING_LEVEL` (optional, default `LOW`; `MEDIUM`/`HIGH` = slower but deeper reasoning)
 
 ## Deployment
 

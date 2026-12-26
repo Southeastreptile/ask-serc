@@ -1,8 +1,9 @@
-"""Ask SERC — Custom agentic loop using google-genai directly (no ADK).
+"""Ask — custom agentic loop using google-genai directly (no ADK).
 
-Implements the same API shape as the previous ADK-based backend so the
-frontend requires zero changes:
-  POST /apps/susie_agent/users/{user_id}/sessions  → create session
+Rescue-specific names, wording and persona come from tenants/<TENANT>/ (see tenant.py).
+
+Implements the same API shape as the previous ADK-based backend:
+  POST /apps/{app_name}/users/{user_id}/sessions   → create session
   POST /run                                         → run agent turn
   POST /api/track-gap                               → log knowledge gap
   POST /api/feedback                                → thumbs up/down
@@ -38,7 +39,14 @@ if _sa_json and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
     _tmp.close()
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = _tmp.name
 
-GCP_PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "ask-serc")
+def _require_env(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"{name} must be set (see backend/.env.example)")
+    return value
+
+
+GCP_PROJECT_ID = _require_env("GCP_PROJECT_ID")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "global")
 
@@ -56,8 +64,9 @@ from google.cloud import firestore
 from google.oauth2 import service_account
 from pydantic import BaseModel
 
-from agents.susie_agent.prompt import SYSTEM_PROMPT
 from auth import User, require_admin, require_user
+from formatting import plain_math
+from tenant import build_system_prompt, load_tenant
 
 logging.basicConfig(
     level=logging.INFO,
@@ -65,9 +74,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# --- Rescue settings -------------------------------------------------------
+
+TENANT = load_tenant()
+ORG_SHORT = TENANT["organization"]["short_name"]
+SYSTEM_PROMPT = build_system_prompt(TENANT)
+logger.info(f"Tenant: {ORG_SHORT}")
+
 # --- Vertex AI Search config -----------------------------------------------
 
-_raw_ds = os.environ.get("DATASTORE_ID", "serc-kb")
+_raw_ds = _require_env("DATASTORE_ID")
 # DATASTORE_ID may be a full resource path or just the short ID
 DATA_STORE_SHORT_ID = _raw_ds.split("/")[-1] if "/" in _raw_ds else _raw_ds
 DATA_STORE_LOCATION = "global"
@@ -87,7 +103,7 @@ _origins = [
 ]
 
 # The auto-generated docs routes have no auth dependency, so they are turned off.
-app = FastAPI(title="Ask SERC API", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title=f"{TENANT['app_title']} API", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,
@@ -110,7 +126,7 @@ def _get_db() -> firestore.Client:
     return _db
 
 
-# --- Tool: SERC knowledge base search --------------------------------------
+# --- Tool: knowledge base search --------------------------------------
 
 def _get_gcp_token() -> str:
     """Get a short-lived GCP access token using Application Default Credentials."""
@@ -236,8 +252,8 @@ def _passage_results(data: dict, skip_doc_ids: set) -> list[dict]:
     ]
 
 
-def search_serc_knowledge_base(query: str) -> dict:
-    """Search SERC's Vertex AI Search data store for relevant documents."""
+def search_knowledge_base(query: str) -> dict:
+    """Search the rescue's Vertex AI Search data store for relevant documents."""
     try:
         token = _get_gcp_token()
         doc_body = {
@@ -282,33 +298,33 @@ def search_serc_knowledge_base(query: str) -> dict:
             r.pop("doc_id")
 
         if not results:
-            logger.info(f"SERC search: no results for '{query}'")
-            return {"found": False, "message": "No relevant SERC documents found."}
+            logger.info(f"KB search: no results for '{query}'")
+            return {"found": False, "message": f"No relevant {ORG_SHORT} documents found."}
 
-        logger.info(f"SERC search: {len(results)} results for '{query}'")
+        logger.info(f"KB search: {len(results)} results for '{query}'")
         return {"found": True, "results": results}
 
     except Exception as exc:
-        logger.error(f"SERC search error: {exc}")
+        logger.error(f"KB search error: {exc}")
         return {"found": False, "error": str(exc)}
 
 
 # --- Tool definitions for Gemini -------------------------------------------
 
-_SERC_SEARCH_DECL = types.FunctionDeclaration(
-    name="search_serc_knowledge_base",
+_KB_SEARCH_DECL = types.FunctionDeclaration(
+    name="search_knowledge_base",
     description=(
-        "Search SERC's knowledge base for wildlife rehabilitation protocols, "
+        f"Search {ORG_SHORT}'s knowledge base for wildlife rehabilitation protocols, "
         "medical care, medications, wound care, husbandry, diet, species care sheets, "
-        "and SERC-specific policies and procedures. "
-        "Use this for any medical, care, protocol, or SERC-specific question."
+        f"and {ORG_SHORT}-specific policies and procedures. "
+        f"Use this for any medical, care, protocol, or {ORG_SHORT}-specific question."
     ),
     parameters=types.Schema(
         type=types.Type.OBJECT,
         properties={
             "query": types.Schema(
                 type=types.Type.STRING,
-                description="Search query to find relevant SERC documents",
+                description=f"Search query to find relevant {ORG_SHORT} documents",
             )
         },
         required=["query"],
@@ -316,12 +332,12 @@ _SERC_SEARCH_DECL = types.FunctionDeclaration(
 )
 
 TOOLS = [
-    types.Tool(function_declarations=[_SERC_SEARCH_DECL]),
+    types.Tool(function_declarations=[_KB_SEARCH_DECL]),
     types.Tool(google_search=types.GoogleSearch()),
 ]
 
 TOOL_FUNCTIONS = {
-    "search_serc_knowledge_base": search_serc_knowledge_base,
+    "search_knowledge_base": search_knowledge_base,
 }
 
 
@@ -391,11 +407,11 @@ def _run_loop(history: list[dict], user_message: str) -> tuple[str, list[dict], 
 
         if not function_calls:
             # Final text response — done
-            text = "".join(
+            text = plain_math("".join(
                 part.text
                 for part in candidate.content.parts
                 if getattr(part, "text", None)
-            )
+            ))
             updated_history = history + [
                 {"role": "user", "text": user_message},
                 {"role": "model", "text": text},
@@ -415,8 +431,8 @@ def _run_loop(history: list[dict], user_message: str) -> tuple[str, list[dict], 
             args = dict(fc.args) if fc.args else {}
             result = func(**args)
 
-            # Add SERC search results to grounding_chunks for the frontend
-            if fc.name == "search_serc_knowledge_base" and result.get("found"):
+            # Add knowledge base results to grounding_chunks for the frontend
+            if fc.name == "search_knowledge_base" and result.get("found"):
                 for r in result.get("results", []):
                     grounding_chunks.append({
                         "retrieved_context": {
@@ -446,10 +462,7 @@ def _run_loop(history: list[dict], user_message: str) -> tuple[str, list[dict], 
         contents.append(types.Content(role="user", parts=function_response_parts))
 
     # Fallback if loop maxes out
-    fallback = (
-        "Oh my shell, I got a bit tangled up trying to find that! "
-        "Please try asking again."
-    )
+    fallback = TENANT["assistant"]["loop_fallback"]
     return fallback, history + [
         {"role": "user", "text": user_message},
         {"role": "model", "text": fallback},
@@ -463,8 +476,10 @@ class _SessionBody(BaseModel):
     state: dict | None = None
 
 
-@app.post("/apps/susie_agent/users/{user_id}/sessions")
+# app_name is ignored; any value works, so old and new frontends both reach this.
+@app.post("/apps/{app_name}/users/{user_id}/sessions")
 async def create_session(
+    app_name: str,
     user_id: str,
     body: _SessionBody | None = None,
     user: User = Depends(require_user),

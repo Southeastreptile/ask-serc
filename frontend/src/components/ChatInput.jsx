@@ -3,6 +3,7 @@ import Box from "@mui/material/Box";
 import TextField from "@mui/material/TextField";
 import IconButton from "@mui/material/IconButton";
 import SendIcon from "@mui/icons-material/Send";
+import tenant from "../tenant";
 
 export default function ChatInput({ onSend, disabled }) {
   const [value, setValue] = useState("");
@@ -35,7 +36,7 @@ export default function ChatInput({ onSend, disabled }) {
       <TextField
         fullWidth
         size="small"
-        placeholder="Ask Susie a question..."
+        placeholder={tenant.ui.input_placeholder}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
@@ -45,7 +46,6 @@ export default function ChatInput({ onSend, disabled }) {
         sx={{
           "& .MuiOutlinedInput-root": {
             borderRadius: "999px",
-            fontFamily: "'PT Serif', Georgia, serif",
             fontSize: 18,
           },
         }}
