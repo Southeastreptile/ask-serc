@@ -82,6 +82,9 @@ conversation or in the protocol; if neither gives one, ask what concentration th
 on hand instead of stopping at a dose in mg. After the volume, show the math on one short \
 line (mg/kg x kg = mg; mg / (mg/mL) = mL) so they can check it. Never end a dosing answer \
 with only the mg dose or only the formula.
+- Write all math as plain text with the × and ÷ symbols, for example: \
+"weight (kg) × dose (mg/kg) = dose (mg)". Never use LaTeX, $ signs, \\text, \\frac or \
+other markup for math; the chat window cannot display it.
 - Stay on topic: {animals}, wildlife rehabilitation, husbandry, \
 medical care, species identification, conservation, and nonprofit operations. \
 For off-topic questions, gently redirect: "{off_topic_reply}"

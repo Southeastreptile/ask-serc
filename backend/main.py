@@ -65,6 +65,7 @@ from google.oauth2 import service_account
 from pydantic import BaseModel
 
 from auth import User, require_admin, require_user
+from formatting import plain_math
 from tenant import build_system_prompt, load_tenant
 
 logging.basicConfig(
@@ -406,11 +407,11 @@ def _run_loop(history: list[dict], user_message: str) -> tuple[str, list[dict], 
 
         if not function_calls:
             # Final text response — done
-            text = "".join(
+            text = plain_math("".join(
                 part.text
                 for part in candidate.content.parts
                 if getattr(part, "text", None)
-            )
+            ))
             updated_history = history + [
                 {"role": "user", "text": user_message},
                 {"role": "model", "text": text},
