@@ -25,12 +25,18 @@ import google.auth.transport.requests
 
 logger = logging.getLogger(__name__)
 
-DRIVE_FOLDER_ID = os.environ.get(
-    "DRIVE_FOLDER_ID", "1H58LixED_CSa8EhvGuQjZIl3q7E5sMEW"
-)
-GCS_BUCKET = os.environ.get("GCS_BUCKET", "ask-serc-knowledge-base")
-GCP_PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "ask-serc")
-DATA_STORE_ID = os.environ.get("VERTEX_SEARCH_DATA_STORE_ID", "serc-kb")
+def _require_env(name):
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"{name} must be set on the sync function")
+    return value
+
+
+# Each rescue's deployment sets these; nothing rescue-specific is hardcoded.
+DRIVE_FOLDER_ID = _require_env("DRIVE_FOLDER_ID")
+GCS_BUCKET = _require_env("GCS_BUCKET")
+GCP_PROJECT_ID = _require_env("GCP_PROJECT_ID")
+DATA_STORE_ID = _require_env("VERTEX_SEARCH_DATA_STORE_ID")
 DATA_STORE_LOCATION = os.environ.get("VERTEX_SEARCH_LOCATION", "global")
 
 GOOGLE_DOC_TYPES = {
@@ -217,8 +223,8 @@ def sync_drive_to_gcs(request):
     # Drive credentials — use Domain-Wide Delegation if service account key is available,
     # allowing the function to access Drive as the workspace user without folder sharing.
     sa_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
-    drive_user = os.environ.get("DRIVE_IMPERSONATE_USER", "info@southeastreptile.org")
     if sa_json:
+        drive_user = _require_env("DRIVE_IMPERSONATE_USER")
         drive_credentials = service_account.Credentials.from_service_account_info(
             json.loads(sa_json),
             scopes=["https://www.googleapis.com/auth/drive.readonly"],

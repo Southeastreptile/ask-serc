@@ -5,6 +5,7 @@ import Typography from "@mui/material/Typography";
 import { v4 as uuidv4 } from "uuid";
 import ChatWindow from "./components/ChatWindow";
 import { createSession, getMe } from "./services/api";
+import tenant, { LOGO_URL } from "./tenant";
 
 // Admin UI is only downloaded for admins. The backend enforces this too.
 const AdminView = lazy(() => import("./components/AdminView"));
@@ -59,19 +60,12 @@ function Header() {
         <Link to="/" style={{ display: "flex", alignItems: "center", gap: 12, textDecoration: "none" }}>
           <Box
             component="img"
-            src="/images/serc-logo.png"
-            alt="SERC"
+            src={LOGO_URL}
+            alt={tenant.organization.short_name}
             sx={{ width: 64, height: 64, borderRadius: "50%" }}
           />
-          <Typography
-            variant="h4"
-            sx={{
-              fontFamily: "'Marcellus', Georgia, serif",
-              fontWeight: 300,
-              color: "text.primary",
-            }}
-          >
-            Ask Susie
+          <Typography variant="h4" sx={{ color: "text.primary" }}>
+            {tenant.ui.header_title}
           </Typography>
         </Link>
       </Box>
@@ -93,26 +87,24 @@ function Footer() {
       }}
     >
       <Typography variant="body2" color="text.disabled" sx={{ fontSize: 14 }}>
-        Southeastern Reptile Conservation &middot;{" "}
-        <Box
-          component="a"
-          href="https://www.southeastreptile.org"
-          target="_blank"
-          rel="noopener noreferrer"
-          sx={{ color: "text.secondary", textDecoration: "underline" }}
-        >
-          southeastreptile.org
-        </Box>
-        {" "}&middot;{" "}
-        <Box
-          component="a"
-          href="https://www.stickermule.com/purringturtle/item/20216371?origin=PUBLIC_PROFILE"
-          target="_blank"
-          rel="noopener noreferrer"
-          sx={{ color: "text.secondary", textDecoration: "underline" }}
-        >
-          Get a Susie sticker
-        </Box>
+        {tenant.organization.name}
+        {[
+          { label: tenant.organization.website_label, url: tenant.organization.website },
+          ...(tenant.ui.footer_links || []),
+        ].map((link) => (
+          <span key={link.url}>
+            {" "}&middot;{" "}
+            <Box
+              component="a"
+              href={link.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{ color: "text.secondary", textDecoration: "underline" }}
+            >
+              {link.label}
+            </Box>
+          </span>
+        ))}
       </Typography>
     </Box>
   );

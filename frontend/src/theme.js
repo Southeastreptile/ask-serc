@@ -1,33 +1,37 @@
 import { createTheme } from "@mui/material/styles";
+import tenant from "./tenant";
+
+const t = tenant.theme;
+const heading = { fontFamily: t.heading_font, fontWeight: 300 };
 
 const theme = createTheme({
   palette: {
     background: {
-      default: "#EDEAE3",
-      paper: "#EDE9E1",
+      default: t.background,
+      paper: t.surface,
     },
     text: {
-      primary: "#2C2A26",
-      secondary: "#5A5548",
-      disabled: "#9A9080",
+      primary: t.text,
+      secondary: t.text_secondary,
+      disabled: t.text_disabled,
     },
-    divider: "#D5D0C8",
+    divider: t.divider,
     primary: {
-      main: "#2C2A26",
-      contrastText: "#EDEAE3",
+      main: t.text,
+      contrastText: t.background,
     },
     secondary: {
-      main: "#B5A898",
+      main: t.accent,
     },
   },
   typography: {
-    fontFamily: "'PT Serif', Georgia, serif",
-    h1: { fontFamily: "'Marcellus', Georgia, serif", fontWeight: 300 },
-    h2: { fontFamily: "'Marcellus', Georgia, serif", fontWeight: 300 },
-    h3: { fontFamily: "'Marcellus', Georgia, serif", fontWeight: 300 },
-    h4: { fontFamily: "'Marcellus', Georgia, serif", fontWeight: 300 },
-    h5: { fontFamily: "'Marcellus', Georgia, serif", fontWeight: 300 },
-    h6: { fontFamily: "'Marcellus', Georgia, serif", fontWeight: 300 },
+    fontFamily: t.body_font,
+    h1: heading,
+    h2: heading,
+    h3: heading,
+    h4: heading,
+    h5: heading,
+    h6: heading,
     fontSize: 15,
   },
   shape: {
@@ -39,17 +43,12 @@ const theme = createTheme({
         root: {
           borderRadius: 999,
           textTransform: "none",
-          fontFamily: "'PT Serif', Georgia, serif",
+          fontFamily: t.body_font,
           fontSize: 13,
           letterSpacing: "0.04em",
           padding: "10px 28px",
         },
       },
-    },
-    MuiCssBaseline: {
-      styleOverrides: `
-        @import url('https://fonts.googleapis.com/css2?family=Marcellus&family=PT+Serif:ital,wght@0,400;0,700;1,400;1,700&display=swap');
-      `,
     },
   },
 });

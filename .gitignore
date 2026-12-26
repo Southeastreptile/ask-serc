@@ -52,3 +52,7 @@ backend/venv/
 edge/node_modules/
 edge/.wrangler/
 .dev.vars
+
+# Generated from tenants/<TENANT>/ by frontend/scripts/load-tenant.js
+frontend/src/tenant.generated.json
+frontend/public/tenant/
