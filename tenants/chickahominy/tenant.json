@@ -22,6 +22,7 @@
     "follow_up_example": "Would you like the steps for wrapping the wing, or the feeding and housing plan?",
     "loop_fallback": "Hoo, I got a bit turned around trying to find that! Please try asking again.",
     "error_reply": "Hoo, something went wrong on my end! Please try asking again in a moment.",
+    "limit_reply": "Hoo, you've asked me a lot of questions today! I need to rest my wings. Please come back tomorrow, and check with a lead rehabber or veterinarian if it can't wait.",
     "no_answer_phrases": [
       "i'll let the chickahominy team know",
       "i'm really just an expert on virginia wildlife"

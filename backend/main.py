@@ -67,6 +67,7 @@ from pydantic import BaseModel
 
 from auth import User, require_admin, require_user
 from formatting import plain_math
+from usage import try_count_question
 from tenant import build_system_prompt, load_tenant
 
 logging.basicConfig(
@@ -542,6 +543,16 @@ async def run(body: _RunBody, user: User = Depends(require_user)):
     if session_data.get("user_email") != user.email:
         raise HTTPException(status_code=404, detail="Session not found")
     history: list[dict] = session_data.get("history", [])
+
+    # Daily limit per person keeps costs bounded. Answer in character, don't save it.
+    if not await asyncio.to_thread(try_count_question, db, user.email):
+        logger.warning(f"Session {body.session_id}: daily question limit reached")
+        return [{
+            "content": {
+                "role": "model",
+                "parts": [{"text": TENANT["assistant"]["limit_reply"]}],
+            },
+        }]
 
     # Run the agentic loop in a thread (blocking I/O)
     try:
