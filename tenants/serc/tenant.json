@@ -22,6 +22,7 @@
     "follow_up_example": "Would you like the full protocol for pain and antibiotics, or the step-by-step aluminum tape fix?",
     "loop_fallback": "Oh my shell, I got a bit tangled up trying to find that! Please try asking again.",
     "error_reply": "Oh my shell, something went wrong on my end! Please try asking again in a moment.",
+    "limit_reply": "Oh my shell, you've asked me a lot of questions today! I need to rest for a bit. Please come back tomorrow.",
     "no_answer_phrases": [
       "don't have that information in my shell",
       "i'll let the serc team know",

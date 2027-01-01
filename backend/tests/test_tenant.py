@@ -31,7 +31,7 @@ def test_tenant_is_complete(name):
     for key in ("header_title", "description", "input_placeholder", "welcome", "starters"):
         assert config["ui"][key], key
     assert config["ambassador"]["name"]
-    for key in ("loop_fallback", "error_reply"):
+    for key in ("loop_fallback", "error_reply", "limit_reply"):
         assert config["assistant"][key], key
     for image in ("logo.png", "avatar.png"):
         assert (folder / "images" / image).is_file(), image
