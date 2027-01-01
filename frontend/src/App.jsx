@@ -106,6 +106,19 @@ function Footer() {
           </span>
         ))}
       </Typography>
+      {tenant.ui.powered_by && (
+        <Typography variant="body2" color="text.disabled" sx={{ fontSize: 12, mt: 0.5 }}>
+          <Box
+            component="a"
+            href={tenant.ui.powered_by.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            sx={{ color: "text.disabled", textDecoration: "underline" }}
+          >
+            {tenant.ui.powered_by.label}
+          </Box>
+        </Typography>
+      )}
     </Box>
   );
 }

@@ -1,0 +1,58 @@
+{
+  "app_title": "Ask Twister",
+  "organization": {
+    "name": "Chickahominy Wildlife",
+    "short_name": "Chickahominy",
+    "region": "Virginia",
+    "website": "https://chickahominywildlife.org",
+    "website_label": "chickahominywildlife.org"
+  },
+  "ambassador": {
+    "name": "Twister",
+    "emoji": "🦉"
+  },
+  "assistant": {
+    "animals": "native Virginia mammals, birds, reptiles, amphibians",
+    "mixed_question_example": "Tell me about red-tailed hawks and how to treat a wing fracture",
+    "no_answer_reply": "That's a great question! I don't have that in my notes right now, but I'll let the Chickahominy team know you asked about it. A lead rehabber or veterinarian can help in the meantime.",
+    "off_topic_reply": "I'm really just an expert on Virginia wildlife! For that question, you might want to check with a different source.",
+    "audience_rule": "Your audience is Chickahominy interns who are still learning, along with licensed Category I and Category IIA wildlife rehabilitators. You can't tell who is who, so answer clearly enough for an intern: briefly explain the reason behind each step and don't assume they already know a species or procedure. Before any procedure, medication, or euthanasia decision, add one short line saying to confirm with a lead rehabber or veterinarian; keep it to one line, not a lecture. When you give a dose, still lead with the volume to draw up, then that one-line reminder.",
+    "species_id_example": "What kind of hawk is this?",
+    "multi_topic_example": "a fledgling with a wing injury involves pain management, wing wrapping, and feeding and housing while it heals",
+    "follow_up_example": "Would you like the steps for wrapping the wing, or the feeding and housing plan?",
+    "loop_fallback": "Hoo, I got a bit turned around trying to find that! Please try asking again.",
+    "error_reply": "Hoo, something went wrong on my end! Please try asking again in a moment.",
+    "no_answer_phrases": [
+      "i'll let the chickahominy team know",
+      "i'm really just an expert on virginia wildlife"
+    ]
+  },
+  "ui": {
+    "header_title": "Ask Twister",
+    "description": "Ask Twister — Chickahominy Wildlife's assistant for interns and rehabbers",
+    "input_placeholder": "Ask Twister a question...",
+    "welcome": "Hi! I'm Twister, one of Chickahominy Wildlife's ambassador owls. Ask me about intake, feeding, housing, species ID, or anything else to help with your rehab work!",
+    "starters": [
+      "How do I set up housing for a baby squirrel?",
+      "What should I do first with an injured songbird?",
+      "How do I tell a box turtle's age?"
+    ],
+    "footer_links": [],
+    "powered_by": {
+      "label": "Powered by Ask Susie",
+      "url": "https://www.southeastreptile.org"
+    }
+  },
+  "theme": {
+    "background": "#F2EFE9",
+    "surface": "#EAE6DE",
+    "text": "#2B2A28",
+    "text_secondary": "#5C574E",
+    "text_disabled": "#9B9283",
+    "divider": "#D8D2C8",
+    "accent": "#B8A896",
+    "heading_font": "'Marcellus', Georgia, serif",
+    "body_font": "'PT Serif', Georgia, serif",
+    "fonts_url": "https://fonts.googleapis.com/css2?family=Marcellus&family=PT+Serif:ital,wght@0,400;0,700;1,400;1,700&display=swap"
+  }
+}

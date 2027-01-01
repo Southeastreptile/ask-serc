@@ -41,5 +41,6 @@ def build_system_prompt(config: dict) -> str:
         "region": config["organization"]["region"],
         **{k: config["assistant"][k] for k in (
             "animals", "mixed_question_example", "no_answer_reply", "off_topic_reply",
+            "audience_rule", "species_id_example", "multi_topic_example", "follow_up_example",
         )},
     })
