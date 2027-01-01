@@ -12,6 +12,7 @@ Implements the same API shape as the previous ADK-based backend:
 """
 
 import asyncio
+import time
 import html
 import json
 import logging
@@ -90,10 +91,22 @@ DATA_STORE_LOCATION = "global"
 
 # --- Clients ---------------------------------------------------------------
 
+# Gemini sometimes answers 429 (Google's shared capacity is busy) or stalls. Without
+# limits a single call can retry for minutes, past the browser's patience. Cap each
+# call and retry briefly; /run turns a final failure into a friendly reply.
 _genai_client = genai.Client(
     vertexai=True,
     project=GCP_PROJECT_ID,
     location=LOCATION,
+    http_options=types.HttpOptions(
+        timeout=30_000,  # milliseconds per call
+        retry_options=types.HttpRetryOptions(
+            attempts=2,
+            initial_delay=2.0,
+            max_delay=8.0,
+            http_status_codes=[408, 429, 500, 502, 503, 504],
+        ),
+    ),
 )
 
 _origins = [
@@ -379,7 +392,11 @@ def _run_loop(history: list[dict], user_message: str) -> tuple[str, list[dict], 
         ),
     )
 
+    # Stay well inside the browser's 2-minute wait, even across several tool calls.
+    deadline = time.monotonic() + 90
     for iteration in range(10):
+        if time.monotonic() > deadline:
+            raise TimeoutError("agent loop took longer than 90 seconds")
         response = _genai_client.models.generate_content(
             model=GEMINI_MODEL,
             contents=contents,
@@ -527,9 +544,20 @@ async def run(body: _RunBody, user: User = Depends(require_user)):
     history: list[dict] = session_data.get("history", [])
 
     # Run the agentic loop in a thread (blocking I/O)
-    response_text, updated_history, grounding_chunks = await asyncio.to_thread(
-        _run_loop, history, user_text
-    )
+    try:
+        response_text, updated_history, grounding_chunks = await asyncio.to_thread(
+            _run_loop, history, user_text
+        )
+    except Exception as exc:
+        # Usually Gemini busy (429) or timed out. Reply in character instead of a 500;
+        # history is left unchanged so the question can simply be asked again.
+        logger.error(f"Session {body.session_id}: model call failed: {exc}")
+        return [{
+            "content": {
+                "role": "model",
+                "parts": [{"text": TENANT["assistant"]["error_reply"]}],
+            },
+        }]
 
     # Persist updated history (cap at 20 turns to control Firestore doc size)
     session_ref.set({"history": updated_history[-20:]}, merge=True)
