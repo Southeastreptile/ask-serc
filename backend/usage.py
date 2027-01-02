@@ -1,12 +1,12 @@
 """Per-person daily question limit, so one person (or a broken script) can't run up the bill.
 
 Counts live in Firestore under usage/{day}-{hash of email}. The email itself is not
-stored. The day rolls over at midnight Eastern time.
+stored. The day rolls over at midnight Eastern time, and counts are deleted after 3 days.
 """
 
 import hashlib
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from google.cloud import firestore
@@ -32,7 +32,11 @@ def try_count_question(db: firestore.Client, email: str, limit: int = DAILY_LIMI
         count = (snap.to_dict() or {}).get("count", 0) if snap.exists else 0
         if count >= limit:
             return False
-        tx.set(ref, {"count": count + 1, "updated_at": firestore.SERVER_TIMESTAMP}, merge=True)
+        tx.set(ref, {
+            "count": count + 1,
+            "updated_at": firestore.SERVER_TIMESTAMP,
+            "expire_at": datetime.now(_TZ) + timedelta(days=3),
+        }, merge=True)
         return True
 
     return _count(transaction)

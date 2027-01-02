@@ -20,8 +20,8 @@ Where a value is needed at build time, resolve it at build time or read it from 
 git diff --cached | grep -nE 'run\.app|[0-9]{12}|iam\.gserviceaccount|AIza|BEGIN PRIVATE KEY' && echo "STOP: infra identifier in diff"
 ```
 
-### README stays provider-agnostic
-README.md never says where Ask SERC is hosted (no hosting providers, regions, hostnames or deploy targets). Setup and deploy instructions stay general. Hosting specifics live outside this repo.
+### README and setup docs stay provider-agnostic
+README.md and docs/SETUP.md never say where Ask SERC is hosted (no hosting providers, regions, hostnames or deploy targets). Setup and deploy instructions stay general. Hosting specifics live outside this repo.
 
 ### Hiding the URL is not access control
 The frontend has to call the API, so the API URL is always visible in the browser. Security comes from authentication, never from keeping the URL secret.
@@ -99,7 +99,7 @@ Matches the SERC website (serc-site). Key tokens:
 
 ## Environment Variables
 
-Backend expects: `GCP_PROJECT_ID`, `DATASTORE_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_CLOUD_LOCATION`, `GEMINI_MODEL`, `FRONTEND_ORIGIN`
+Backend expects: `GCP_PROJECT_ID`, `DATASTORE_ID`, `GOOGLE_CLOUD_LOCATION`, `GEMINI_MODEL`, `FRONTEND_ORIGIN`
 
 ## Deployment
 
