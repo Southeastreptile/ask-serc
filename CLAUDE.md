@@ -20,8 +20,8 @@ Where a value is needed at build time, resolve it at build time or read it from 
 git diff --cached | grep -nE 'run\.app|[0-9]{12}|iam\.gserviceaccount|AIza|BEGIN PRIVATE KEY' && echo "STOP: infra identifier in diff"
 ```
 
-### README stays provider-agnostic
-README.md never says where Ask SERC is hosted (no hosting providers, regions, hostnames or deploy targets). Setup and deploy instructions stay general. Hosting specifics live outside this repo.
+### README and setup docs stay provider-agnostic
+README.md and docs/SETUP.md never say where Ask SERC is hosted (no hosting providers, regions, hostnames or deploy targets). Setup and deploy instructions stay general. Hosting specifics live outside this repo.
 
 ### Hiding the URL is not access control
 The frontend has to call the API, so the API URL is always visible in the browser. Security comes from authentication, never from keeping the URL secret.
@@ -51,7 +51,7 @@ A push to `main` deploys the backend straight to production; there is no staging
 - **Generation**: Gemini 3.8 Flash via Vertex AI (`GEMINI_MODEL=gemini-3.8-flash`, `GOOGLE_CLOUD_LOCATION=global`)
 - **Sessions**: Firestore (`sessions/{session_id}` with `history` array — last 20 turns)
 - **Data store**: Firestore (knowledge gaps, feedback)
-- **Indexing**: a scheduled job syncs Google Drive files to Cloud Storage and registers them in Discovery Engine (native PDF/DOCX parsing) daily
+- **Indexing**: a scheduled job syncs Google Drive files to Cloud Storage and registers them in Discovery Engine (native PDF/DOCX parsing) daily. The job runs as its own service account, which the rescue shares its Drive folder with as a Viewer; no keys or domain-wide delegation. Copies are stored by Drive file ID. Conversations auto-delete 30 days after the last message and knowledge gaps after a year (Firestore TTL on `expire_at`)
 
 ## Key Files
 
@@ -117,7 +117,7 @@ Matches the SERC website. Key tokens:
 
 ## Environment Variables
 
-Backend expects: `TENANT` (default `serc`), `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `ADMIN_EMAILS`, `GCP_PROJECT_ID`, `DATASTORE_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_CLOUD_LOCATION`, `GEMINI_MODEL`, `FRONTEND_ORIGIN`, `GEMINI_THINKING_LEVEL` (optional, default `LOW`; `MEDIUM`/`HIGH` = slower but deeper reasoning)
+Backend expects: `TENANT` (default `serc`), `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `ADMIN_EMAILS`, `GCP_PROJECT_ID`, `DATASTORE_ID`, `GOOGLE_CLOUD_LOCATION`, `GEMINI_MODEL`, `FRONTEND_ORIGIN`, `GEMINI_THINKING_LEVEL` (optional, default `LOW`; `MEDIUM`/`HIGH` = slower but deeper reasoning)
 
 ## Deployment
 

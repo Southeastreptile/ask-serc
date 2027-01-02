@@ -8,6 +8,7 @@ Flow:
 4. Clean up deleted files
 """
 
+import hashlib
 import io
 import json
 import os
@@ -20,7 +21,6 @@ from google.cloud import storage
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from google.auth import default
-from google.oauth2 import service_account
 import google.auth.transport.requests
 
 logger = logging.getLogger(__name__)
@@ -88,6 +88,9 @@ def _list_drive_files(service, folder_id):
                 fields="nextPageToken, files(id, name, mimeType, modifiedTime)",
                 pageSize=100,
                 pageToken=page_token,
+                # Also works when the rescue keeps documents in a shared drive.
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
             )
             .execute()
         )
@@ -110,7 +113,7 @@ def _download_file(service, file_id, mime_type):
             fileId=file_id, mimeType=GOOGLE_DOC_TYPES[mime_type]
         )
     else:
-        request = service.files().get_media(fileId=file_id)
+        request = service.files().get_media(fileId=file_id, supportsAllDrives=True)
     downloader = MediaIoBaseDownload(buf, request)
     done = False
     while not done:
@@ -119,8 +122,29 @@ def _download_file(service, file_id, mime_type):
     return buf
 
 
+def _drive_doc_id(file_id):
+    """Search-index ID for a Drive file. Based on Drive's unique file ID, so two files
+    with the same name never collide."""
+    return "d" + hashlib.sha256(file_id.encode()).hexdigest()[:40]
+
+
+def _blob_name(file_id, name):
+    """Where the copy is stored. The file name stays at the end so its extension
+    (which decides how it is read) is kept."""
+    return f"docs/{file_id}/{name}"
+
+
+def _doc_id_for_blob(blob_name):
+    """Search-index ID for a stored copy, for both the current and the old layout."""
+    rest = blob_name.removeprefix("docs/")
+    file_id, sep, _ = rest.partition("/")
+    if sep:
+        return _drive_doc_id(file_id)
+    return _make_doc_id(rest)  # old layout: docs/<name>
+
+
 def _make_doc_id(filename):
-    """Create a valid Discovery Engine document ID from a filename."""
+    """Old-layout document ID from a filename. Only used to clean up old copies."""
     doc_id = re.sub(r"[^a-zA-Z0-9-]", "-", filename.rsplit(".", 1)[0])
     doc_id = re.sub(r"-+", "-", doc_id).strip("-").lower()
     return doc_id[:63]
@@ -220,18 +244,9 @@ def sync_drive_to_gcs(request):
     # GCP credentials for Cloud Storage and Discovery Engine
     gcp_credentials, _ = default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
 
-    # Drive credentials — use Domain-Wide Delegation if service account key is available,
-    # allowing the function to access Drive as the workspace user without folder sharing.
-    sa_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
-    if sa_json:
-        drive_user = _require_env("DRIVE_IMPERSONATE_USER")
-        drive_credentials = service_account.Credentials.from_service_account_info(
-            json.loads(sa_json),
-            scopes=["https://www.googleapis.com/auth/drive.readonly"],
-            subject=drive_user,
-        )
-    else:
-        drive_credentials, _ = default(scopes=["https://www.googleapis.com/auth/drive.readonly"])
+    # Drive: the function's own identity, read-only. The rescue shares its folder with
+    # that account as a Viewer, so it can read that folder and nothing else.
+    drive_credentials, _ = default(scopes=["https://www.googleapis.com/auth/drive.readonly"])
 
     drive_service = build("drive", "v3", credentials=drive_credentials)
     storage_client = storage.Client(credentials=gcp_credentials)
@@ -245,7 +260,7 @@ def sync_drive_to_gcs(request):
     indexed = 0
     failed = 0
     deleted = 0
-    drive_doc_ids = set()
+    drive_blob_names = set()
 
     for f in drive_files:
         mime_type = f["mimeType"]
@@ -260,9 +275,9 @@ def sync_drive_to_gcs(request):
         ):
             name = f"{name}.txt"
 
-        doc_id = _make_doc_id(name)
-        drive_doc_ids.add(doc_id)
-        blob_name = f"docs/{name}"
+        blob_name = _blob_name(f["id"], name)
+        doc_id = _drive_doc_id(f["id"])
+        drive_blob_names.add(blob_name)
 
         # Check if file needs updating
         drive_modified = f["modifiedTime"]
@@ -296,12 +311,10 @@ def sync_drive_to_gcs(request):
 
     # Clean up files removed from Drive
     for blob_name in gcs_modified:
-        if blob_name.startswith("docs/"):
-            doc_id = _make_doc_id(blob_name.replace("docs/", ""))
-            if doc_id not in drive_doc_ids:
-                bucket.blob(blob_name).delete()
-                _delete_document(doc_id, gcp_credentials)
-                deleted += 1
+        if blob_name.startswith("docs/") and blob_name not in drive_blob_names:
+            bucket.blob(blob_name).delete()
+            _delete_document(_doc_id_for_blob(blob_name), gcp_credentials)
+            deleted += 1
 
     return {
         "status": "sync_complete",

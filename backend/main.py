@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from dotenv import load_dotenv
@@ -127,6 +127,10 @@ app.add_middleware(
 )
 
 _db: firestore.Client | None = None
+
+# Firestore deletes documents once expire_at passes (TTL policies on each collection).
+SESSION_RETENTION = timedelta(days=30)   # counted from the last message
+GAP_RETENTION = timedelta(days=365)
 
 
 def _get_db() -> firestore.Client:
@@ -509,6 +513,7 @@ async def create_session(
         "user_email": user.email,
         "created_at": datetime.now(timezone.utc),
         "history": [],
+        "expire_at": datetime.now(timezone.utc) + SESSION_RETENTION,
     })
     logger.info(f"New session created: {session_id}")
     return {"id": session_id}
@@ -571,7 +576,10 @@ async def run(body: _RunBody, user: User = Depends(require_user)):
         }]
 
     # Persist updated history (cap at 20 turns to control Firestore doc size)
-    session_ref.set({"history": updated_history[-20:]}, merge=True)
+    session_ref.set({
+        "history": updated_history[-20:],
+        "expire_at": datetime.now(timezone.utc) + SESSION_RETENTION,
+    }, merge=True)
 
     logger.info(
         f"Session {body.session_id}: response ready, "
@@ -629,6 +637,7 @@ async def track_gap(req: TrackGapRequest, user: User = Depends(require_user)) ->
         "reviewed": False,
         "reviewed_by": None,
         "reviewed_at": None,
+        "expire_at": datetime.now(timezone.utc) + GAP_RETENTION,
     })
     return {"gap_id": gap_id}
 
